@@ -1,7 +1,21 @@
 // Versão na internet: login e dados no Supabase. Na versão do computador da loja, Nuvem é null.
+// Demonstração: abre sem conta, com dados de exemplo que ficam só neste aparelho.
+const Demo = (() => {
+  if (!document.querySelector('meta[name=nuvem]').content) return { ligada: false };
+  const K = 'espetinho-demo';
+  const ligar = () => { localStorage.setItem(K, '1'); location.replace('/'); };
+  const desligar = () => { localStorage.removeItem(K); location.replace('/'); };
+  let ligada = false;
+  try {
+    if (location.search === '?demo') { localStorage.setItem(K, '1'); history.replaceState(null, '', '/'); }
+    ligada = localStorage.getItem(K) === '1';
+  } catch { /* sem armazenamento: pede login */ }
+  return { ligada, ligar, desligar };
+})();
+
 const Nuvem = (() => {
   const [url, chave] = document.querySelector('meta[name=nuvem]').content.split('|');
-  if (!chave) return null;
+  if (!chave || Demo.ligada) return null;
   const GUARDA = 'espetinho-sessao';
   let sessao = null;
   try { sessao = JSON.parse(localStorage.getItem(GUARDA)); } catch { /* sem sessão guardada */ }

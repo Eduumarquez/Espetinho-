@@ -10,7 +10,7 @@ const dec = (c) => (c / 100).toFixed(2).replace('.', ',');
 let estado, aba = 'vender', atual = null, bloqueado = false;
 
 // Aberto pelo servidor: vários aparelhos. Aberto direto do arquivo: só este aparelho.
-const EM_REDE = location.protocol.startsWith('http');
+const EM_REDE = location.protocol.startsWith('http') && !Demo.ligada;
 const chaveRede = () => (Nuvem ? 'espetinho-nuvem-' + Nuvem.sessao().usuario : 'espetinho-rede-v1');
 let acessoNuvem = 'ok'; // na internet: 'entrar', 'semloja' ou 'ok'
 const VERSAO = $('meta[name=versao]').content;
@@ -206,7 +206,8 @@ const telaConta = {
   entrar: () => `<div class="entrada"><img src="icone-192.png" alt="" width="88" height="88"><h1>Espetinho</h1>
     <form data-form="entrar"><label>E-mail<input name="email" type="email" autocomplete="username" autocapitalize="none" required></label>
       <label>Senha<input name="senha" type="password" autocomplete="current-password" minlength="8" required></label>
-      <button class="principal grande" value="entrar">Entrar</button><button class="grande" value="criar">Criar conta</button></form></div>`,
+      <button class="principal grande" value="entrar">Entrar</button><button class="grande" value="criar">Criar conta</button></form>
+    <button class="simples" data-demo="ligar">Ver demonstração sem conta</button></div>`,
   semloja: () => `<div class="entrada"><img src="icone-192.png" alt="" width="88" height="88"><h1>Conta criada</h1>
     <p>Falta liberar ${esc(Nuvem.sessao().email)} para a sua espetaria. Assim que liberarem, esta tela abre sozinha.</p><button class="grande" data-sair>Sair</button></div>`,
 };
@@ -466,6 +467,7 @@ document.addEventListener('click', (ev) => {
   if (d.aba) irPara(d.aba);
   else if (d.funcao) { usarFuncao(d.funcao); atual = null; irPara(d.funcao === 'brasa' ? 'brasa' : d.funcao === 'comanda' ? 'vender' : 'gestao'); ligarSom().then(redesenhar); avisar('Este aparelho agora é: ' + FUNCOES[d.funcao][0] + '.'); }
   else if ('som' in d) ligarSom().then(() => { redesenhar(); if (somLigado()) { tocar([660, 880]); avisar('Som ligado.'); } else avisar('Este navegador não deixou ligar o som.'); });
+  else if (d.demo) Demo[d.demo]();
   else if ('sair' in d) {
     if (pend.length) avisar('Ainda há vendas guardadas só neste aparelho. Espere a conexão voltar antes de sair.');
     else { const k = chaveRede(); Nuvem.sair(); localStorage.removeItem(k); location.reload(); }
@@ -565,6 +567,7 @@ $('#folha').addEventListener('close', () => { if (folha) fecharFolha(); }); // t
 LARGO.addEventListener('change', redesenhar);
 carregar();
 desenhar();
+$('#demo').hidden = !Demo.ligada;
 setInterval(() => { if (aba === 'brasa' && !folha) desenhar(); }, 30000); // atualiza os minutos de espera
 if (EM_REDE) { sincronizar(); setInterval(sincronizar, Nuvem ? 3000 : 2000); addEventListener('online', sincronizar); }
 if (Nuvem && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* funciona sem, só não abre desconectado */ });
