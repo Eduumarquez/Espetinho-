@@ -66,9 +66,9 @@
     return Math.round(unitario);
   }
 
-  function abrirComanda(e, nome, novoId) {
+  function abrirComanda(e, nome, novoId, em) {
     const n = e.seq++;
-    const c = { id: novoId || n, nome: String(nome || '').trim() || 'Balcão ' + e.seq, itens: [] };
+    const c = { id: novoId || n, nome: String(nome || '').trim() || 'Balcão ' + e.seq, itens: [], em };
     e.comandas.push(c);
     return c.id;
   }
@@ -107,6 +107,15 @@
       p.itens.push(f);
     });
     return pedidos.sort((a, b) => a.desde - b.desde);
+  }
+
+  // Desfaz um "Pronto" tocado sem querer.
+  function voltarParaFila(e, itens) {
+    itens.forEach((i) => {
+      const f = e.fila.find((x) => x.comandaId === i.comandaId && x.produtoId === i.produtoId);
+      if (f) { f.qtd += i.qtd; f.desde = Math.min(f.desde, i.desde); }
+      else e.fila.push({ ...i });
+    });
   }
 
   function pronto(e, comandaId) {
@@ -227,7 +236,7 @@
     excluir: (e, a) => excluirProduto(e, a.id),
     comprar: (e, a) => comprarCarne(e, a.nome, a.kg, a.valor, a.novoId),
     montar: (e, a, em, forca) => montar(e, a.carne, a.produto, a.kg, a.qtd, a.extra, forca),
-    abrir: (e, a) => abrirComanda(e, a.nome, a.novoId),
+    abrir: (e, a, em) => abrirComanda(e, a.nome, a.novoId, em),
     adicionar: (e, a, em, forca) => adicionar(e, a.comanda, a.produto, em, forca),
     remover(e, a) {
       const n = comanda(e, a.comanda).itens.findIndex((i) => i.produtoId === a.produto && i.preco === a.preco);
@@ -241,12 +250,13 @@
     quitar: (e, a, em) => receberFiado(e, a.nome, a.valor, a.forma, em),
     taxas: (e, a) => salvarTaxas(e, a),
     pronto: (e, a) => pronto(e, a.comanda),
+    refila: (e, a) => voltarParaFila(e, a.itens),
     perder: (e, a, em, forca) => perder(e, a.produto, a.qtd, forca),
     fechar: (e, a) => fecharDia(e, a.data),
     zerar: (e) => { Object.assign(e, vazio()); },
     restaurar: (e, a) => { Object.assign(e, validar(JSON.parse(JSON.stringify(a.dados)))); },
   };
-  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir comanda', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar comanda', pagar: 'Pagamento', quitar: 'Recebimento de fiado', taxas: 'Taxas', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia' };
+  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir comanda', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar comanda', refila: 'Voltar para a brasa', pagar: 'Pagamento', quitar: 'Recebimento de fiado', taxas: 'Taxas', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia' };
 
   const executar = (e, op, forca) => (Object.hasOwn(OPS, op.tipo) ? OPS[op.tipo](e, op.a || {}, op.em, forca) : falha('Ação desconhecida.'));
 

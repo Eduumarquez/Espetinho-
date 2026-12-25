@@ -7,7 +7,7 @@ const num = (t) => { t = String(t).trim(); if (t.includes(',')) t = t.replace(/\
 const cent = (t) => Math.round(num(t) * 100);
 const dec = (c) => (c / 100).toFixed(2).replace('.', ',');
 
-let estado, aba = 'vender', atual = null, editando = null, bloqueado = false;
+let estado, aba = 'vender', atual = null, bloqueado = false;
 
 // Aberto pelo servidor: vários aparelhos. Aberto direto do arquivo: só este aparelho.
 const EM_REDE = location.protocol.startsWith('http');
@@ -37,19 +37,21 @@ function carregar() {
   }
 }
 
-function avisar(msg) {
-  const a = $('#aviso'); a.textContent = msg; a.hidden = false;
-  clearTimeout(avisar.t); avisar.t = setTimeout(() => (a.hidden = true), 5000);
+function avisar(msg, desfazer) {
+  const a = $('#aviso'); a.textContent = msg; a.hidden = false; avisar.desfazer = desfazer;
+  if (desfazer) a.insertAdjacentHTML('beforeend', '<button data-desfazer>Desfazer</button>');
+  clearTimeout(avisar.t); avisar.t = setTimeout(() => (a.hidden = true), desfazer ? 7000 : 4500);
 }
 
 // Faz uma ação. Se der erro, nada muda. Em rede, ela fica guardada até o servidor confirmar.
-function agir(tipo, a = {}, rotulo = '') {
-  if (bloqueado) return avisar('Os dados salvos estão com problema. Vá em "Fechar o dia" e restaure uma cópia.');
+function agir(tipo, a = {}, rotulo = '', antesDeDesenhar) {
+  if (bloqueado) return avisar('Os dados salvos estão com problema. Vá em Gestão, Cópia dos dados, e restaure uma cópia.');
   try {
     const op = { id: novoId() + '-' + Math.random().toString(36).slice(2, 10), tipo, a, em: Date.now(), rotulo };
     const teste = copiar(estado), r = L.executar(teste, op, false);
     if (EM_REDE) { gravar(base, [...pend, op]); pend.push(op); refazer(); }
     else { gravar(teste); base = teste; estado = teste; }
+    if (antesDeDesenhar) antesDeDesenhar();
     desenhar(); sincronizar();
     return r === undefined ? true : r;
   } catch (erro) {
@@ -74,7 +76,7 @@ async function sincronizar() {
       base = b; loja = d.loja; desde = d.desde + d.ops.length;
       pend = pend.filter((o) => !feitas.has(o.id));
       refazer(); gravar(); redesenhar();
-      if (estado.conflitos.length > antes) avisar('Uma ação não pôde ser feita porque outro aparelho mudou antes. Veja em "Fechar o dia".');
+      if (estado.conflitos.length > antes) avisar('Uma ação não pôde ser feita porque outro aparelho mudou antes. Veja em Gestão, Fechar o dia.');
     }
     mostrarConexao(true);
   } catch (erro) { mostrarConexao(false); }
@@ -83,210 +85,311 @@ async function sincronizar() {
 }
 
 function mostrarConexao(c) {
-  conectado = c;
-  const s = $('#conexao'); s.hidden = !EM_REDE;
-  s.className = c === true ? 'ok' : 'fora';
-  s.textContent = c === 'chave' ? 'Código de acesso inválido. Abra pelo link do computador.' : c === true ? 'Conectado, tudo sincronizado' : 'Sem conexão. ' + (pend.length ? pend.length + (pend.length > 1 ? ' ações guardadas' : ' ação guardada') + ' neste aparelho.' : 'Pode continuar vendendo.');
+  const mudou = conectado !== c; conectado = c;
+  const s = $('#conexao'); s.hidden = c === true; // só aparece quando há problema
+  if (mudou && (aba === 'gestao' || aba === 'conectar')) redesenhar();
+  s.textContent = c === 'chave' ? 'Código de acesso inválido. Abra pelo link do computador.' : 'Sem conexão. ' + (pend.length ? pend.length + (pend.length > 1 ? ' ações guardadas' : ' ação guardada') + ' neste aparelho.' : 'Pode continuar vendendo.');
 }
 
 // Redesenha por causa de outro aparelho sem apagar o que a pessoa está digitando.
 function redesenhar() {
-  const chaveDe = (el) => el.form && el.name ? el.form.dataset.form + '/' + el.name : null;
-  const campos = () => [...document.querySelectorAll('#tela form [name]')];
-  const mexidos = campos().filter((el) => (el.tagName === 'SELECT' ? el.dataset.mexido : el.value !== el.defaultValue)).map((el) => [chaveDe(el), el.value]);
-  const foco = document.activeElement && chaveDe(document.activeElement), pos = foco && document.activeElement.selectionStart, y = scrollY;
+  const chaveDe = (el) => (el.form && el.name ? el.form.dataset.form + '/' + el.name + (el.type === 'radio' ? '/' + el.value : '') : null);
+  const campos = () => [...document.querySelectorAll('form [name]')];
+  const mexeu = (el) => (el.type === 'radio' ? el.checked && !el.defaultChecked : el.tagName === 'SELECT' ? el.dataset.mexido : el.value !== el.defaultValue);
+  const mexidos = campos().filter(mexeu).map((el) => [chaveDe(el), el.value]);
+  const ativo = document.activeElement, foco = ativo && chaveDe(ativo), pos = foco && ativo.type === 'text' ? ativo.selectionStart : null, y = scrollY, yf = $('#folha').scrollTop;
   desenhar();
   campos().forEach((el) => {
     const m = mexidos.find(([k]) => k === chaveDe(el));
-    if (m) { el.value = m[1]; el.dataset.mexido = '1'; }
+    if (m) { if (el.type === 'radio') el.checked = true; else { el.value = m[1]; el.dataset.mexido = '1'; } }
     if (foco && chaveDe(el) === foco) { el.focus({ preventScroll: true }); if (pos != null) el.setSelectionRange(pos, pos); }
   });
   ajustarPagamento();
-  scrollTo(0, y);
+  scrollTo(0, y); $('#folha').scrollTop = yf;
 }
 
-const campo = (rotulo, nome, valor = '', modo = 'decimal') =>
-  `<label>${rotulo}<input name="${nome}" value="${esc(valor)}" inputmode="${modo}" autocomplete="off"></label>`;
+const campo = (rotulo, nome, valor = '', modo = 'decimal', dica = '') =>
+  `<label>${rotulo}<input name="${nome}" value="${esc(valor)}" inputmode="${modo}" placeholder="${esc(dica)}" autocomplete="off"></label>`;
 const opcoes = (lista, sel) => lista.map((x) => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(x.nome)}</option>`).join('');
+const linha = (a, b, classe = '') => `<div class="linha ${classe}"><span>${a}</span><b>${b}</b></div>`;
+const hora = (em) => new Date(em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const naBrasa = (c) => estado.fila.filter((f) => f.comandaId === c.id).reduce((s, f) => s + f.qtd, 0);
+const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
+const acabando = () => estado.produtos.filter((p) => p.estoque <= p.minimo);
+const voltarGestao = (titulo) => `<div class="topo"><h1>${titulo}</h1><button data-aba="gestao">Voltar</button></div>`;
+const formas = (lista) => `<fieldset><legend>Como vai pagar</legend><div class="formas ${lista.length === 4 ? 'quatro' : ''}">${lista.map((f, n) => `<label><input type="radio" name="forma" value="${f}" ${n ? '' : 'checked'}><span>${f}</span></label>`).join('')}</div></fieldset>`;
+const espeto = '<svg viewBox="0 0 11 36" aria-hidden="true"><path d="M5.5 0v36" stroke="#c4cecb" stroke-width="1.5"/><g fill="#ff7a4d"><rect x="1" y="4" width="9" height="7" rx="2"/><rect x="1" y="12.500" width="9" height="7" rx="2"/><rect x="1" y="21" width="9" height="7" rx="2"/></g></svg>';
+
+const LARGO = matchMedia('(min-width: 900px)');
+let folha = null; // o que está aberto na folha que sobe do rodapé
+let divisao = { comanda: null, n: 1 };
+const pessoas = () => (divisao.comanda === atual ? divisao.n : 1);
+
+// Itens, divisão e pagamento. Na folha no celular, ao lado dos produtos no computador.
+function conta(c) {
+  const falta = L.falta(c), n = pessoas();
+  if (!c.itens.length) return '<p class="apoio">Toque nos produtos para começar. A conta aparece aqui.</p><button class="simples perigo" data-cancelar>Cancelar comanda</button>';
+  return `<div class="itens">${c.itens.map((i, k) => `<div><span>${esc(i.nome)}<br><small>${rs(i.preco)} cada</small></span>
+      <span class="passo"><button data-tirar="${k}" aria-label="Tirar um ${esc(i.nome)}">−</button><b>${i.qtd}</b><button data-add="${i.produtoId}" aria-label="Mais um ${esc(i.nome)}">+</button></span><b>${rs(i.preco * i.qtd)}</b></div>`).join('')}</div>
+    ${(c.pagos || []).map((p) => linha('Já pago em ' + esc(p.forma), '− ' + rs(p.valor))).join('')}
+    <div class="total"><span>${L.pago(c) ? 'Falta' : 'Total'}</span><span>${rs(falta)}</span></div>
+    <form data-form="pagar">
+      ${formas([...L.FORMAS, 'Fiado'])}
+      <div class="linha"><b>Dividir a conta</b><span class="passo"><button type="button" data-pessoas="${n - 1}" ${n < 2 ? 'disabled' : ''} aria-label="Menos uma pessoa">−</button><b>${n}</b><button type="button" data-pessoas="${n + 1}" aria-label="Mais uma pessoa">+</button></span></div>
+      ${campo(n > 1 ? 'Parte desta pessoa (R$)' : 'Valor a pagar agora (R$)', 'valor', dec(Math.ceil(falta / n)))}
+      <div data-so="Dinheiro">${campo('Dinheiro entregue (R$)', 'recebido', '', 'decimal', 'Valor certo')}
+        <div class="rapidos">${[20, 50, 100, 200].map((x) => `<button type="button" data-nota="${x}">R$ ${x}</button>`).join('')}</div>
+        <div class="troco" data-troco hidden></div></div>
+      <div data-so="Fiado">${campo('Nome de quem vai ficar devendo', 'cliente', '', 'text')}
+        ${estado.fiados.length ? `<div class="rapidos">${estado.fiados.map((f) => `<button type="button" data-cliente="${esc(f.nome)}">${esc(f.nome)}</button>`).join('')}</div>` : ''}
+        ${campo('WhatsApp com DDD (opcional)', 'fone', '', 'tel')}</div>
+      <button class="principal grande" data-receber>Receber</button>
+    </form>
+    ${L.pago(c) ? '' : '<button class="simples perigo" data-cancelar>Cancelar comanda</button>'}`;
+}
 
 const telas = {
   vender() {
-    const c = estado.comandas.find((x) => x.id === atual);
-    if (!c) return `<h1>Vender</h1>
-      <form data-form="abrir" class="cartao">${campo('Nome ou mesa (opcional)', 'nome', '', 'text')}<button class="principal">Nova comanda</button></form>
-      <h2>Comandas abertas</h2>
-      ${estado.comandas.map((x) => `<button class="cartao linha" style="width:100%" data-abrir="${x.id}"><span>${esc(x.nome)}</span><b>${rs(L.falta(x))}</b></button>`).join('') || '<p>Nenhuma.</p>'}`;
+    const c = comandaAtual();
+    if (!c) {
+      const aberto = estado.comandas.reduce((s, x) => s + L.falta(x), 0);
+      return `<div class="topo"><div><h1>Comandas</h1>${estado.comandas.length ? `<span class="apoio">${rs(aberto)} para receber</span>` : ''}</div><button class="principal" data-folha="abrir">Nova comanda</button></div>
+        ${estado.comandas.length ? `<div class="mesas">${estado.comandas.map((x) => { const q = naBrasa(x); return `<button class="mesa" data-abrir="${x.id}"><span class="placa">${esc(x.nome)}</span><small>${q ? q + ' na brasa' : x.em ? 'desde ' + hora(x.em) : ''}</small><span class="valor">${rs(L.falta(x))}</span></button>`; }).join('')}</div>`
+          : '<div class="vazio"><h3>Nenhuma mesa aberta</h3><p>Abra uma comanda para começar a vender.</p></div>'}`;
+    }
     const cats = [...new Set(estado.produtos.map((p) => p.categoria))];
-    return `<div class="linha"><h1>${esc(c.nome)}</h1><button data-voltar>Voltar</button></div>
-      ${cats.map((cat) => `<h2>${esc(cat)}</h2><div class="grade">${estado.produtos.filter((p) => p.categoria === cat).map((p) =>
-        `<button data-add="${p.id}" ${p.estoque > 0 ? '' : 'disabled'}>${esc(p.nome)}<br><b>${rs(p.preco)}</b><br><small class="${p.estoque <= p.minimo ? 'baixo' : ''}">${p.estoque > 0 ? p.estoque + ' disponíveis' : 'acabou'}</small></button>`).join('')}</div>`).join('')}
-      <h2>Comanda</h2>
-      <div class="cartao">${c.itens.map((i, n) => `<div class="linha"><span>${i.qtd}x ${esc(i.nome)}</span><span>${rs(i.preco * i.qtd)} <button data-tirar="${n}" aria-label="Tirar um ${esc(i.nome)}">−</button></span></div>`).join('') || 'Toque num produto para adicionar.'}
-      ${(c.pagos || []).map((p) => `<div class="linha"><span>Pago: ${esc(p.forma)}</span><span>− ${rs(p.valor)}</span></div>`).join('')}
-      <p class="total">${L.pago(c) ? 'Falta' : 'Total'} ${rs(L.falta(c))}</p></div>
-      <form data-form="pagar" class="cartao">
-        <label>Pagamento<select name="forma">${[...L.FORMAS, 'Fiado'].map((f) => `<option>${f}</option>`).join('')}</select></label>
-        ${campo('Quanto vai pagar agora (R$)', 'valor', dec(L.falta(c)))}
-        <div class="linha"><span>Dividir por</span>${[2, 3, 4, 5].map((n) => `<button type="button" data-dividir="${n}" aria-label="Dividir por ${n}">${n}</button>`).join('')}</div>
-        <div data-so="Dinheiro">${campo('Dinheiro que a pessoa entregou (R$)', 'recebido')}</div>
-        <div data-so="Fiado">${campo('Nome de quem vai ficar devendo', 'cliente', '', 'text')}${campo('WhatsApp com DDD (opcional)', 'fone', '', 'tel')}
-          ${estado.fiados.length ? `<div class="linha" style="justify-content:start">${estado.fiados.map((f) => `<button type="button" data-cliente="${esc(f.nome)}">${esc(f.nome)}</button>`).join('')}</div>` : ''}</div>
-        <button class="principal">Receber</button></form>
-      <button data-cancelar>Cancelar comanda</button>`;
+    return `<div class="topo"><h1>${esc(c.nome)}</h1><button data-voltar>Comandas</button></div>
+      <div class="venda"><div>${cats.map((cat, k) => `<h2 ${k ? '' : 'style="margin-top:0"'}>${esc(cat)}</h2><div class="grade">${estado.produtos.filter((p) => p.categoria === cat).map((p) => {
+        const q = c.itens.reduce((s, i) => s + (i.produtoId === p.id ? i.qtd : 0), 0), k2 = c.itens.findLastIndex((i) => i.produtoId === p.id);
+        return `<div class="produto ${q ? 'tem' : ''}"><button class="por" data-add="${p.id}" ${p.estoque > 0 ? '' : 'disabled'}><span>${esc(p.nome)}</span><span class="valor">${rs(p.preco)}</span>${p.estoque > p.minimo ? '' : `<small class="baixo">${p.estoque > 0 ? (p.estoque === 1 ? 'Resta 1' : 'Restam ' + p.estoque) : 'Acabou'}</small>`}</button>
+          ${q ? `<div class="tira"><b aria-label="${q} na comanda">${q}</b><button data-tirar="${k2}" aria-label="Tirar um ${esc(p.nome)}">−</button></div>` : ''}</div>`; }).join('')}</div>`).join('') || '<div class="vazio">Cadastre os produtos em Gestão, Preços e taxas.</div>'}</div>
+        ${LARGO.matches ? `<aside class="conta"><h2 style="margin-top:0">Conta</h2>${conta(c)}</aside>` : ''}</div>`;
   },
   fiado() {
     const devem = estado.fiados.filter((f) => L.saldo(f) > 0).sort((a, b) => L.saldo(b) - L.saldo(a));
-    const cobrar = (f) => {
-      const fone = f.fone.length === 10 || f.fone.length === 11 ? '55' + f.fone : f.fone;
-      return 'https://wa.me/' + fone + '?text=' + encodeURIComponent(`Oi, ${f.nome}! Tudo bem? Passando para lembrar do seu fiado no espetinho: ${rs(L.saldo(f))}. Quando puder acertar, me avisa por aqui. Obrigado!`);
-    };
-    return `<h1>Fiado</h1><div class="cartao linha"><span>Total na rua</span><b class="total">${rs(devem.reduce((s, f) => s + L.saldo(f), 0))}</b></div>
-      ${devem.map((f, n) => `<div class="cartao"><div class="linha"><b>${esc(f.nome)}</b><b>${rs(L.saldo(f))}</b></div>
-        ${f.lancamentos.map((l) => `<div class="linha"><small>${new Date(l.em).toLocaleDateString('pt-BR')} · ${l.valor < 0 ? 'pagou em ' : ''}${esc(l.oque)}</small><small>${rs(l.valor)}</small></div>`).join('')}
-        <p><a class="botao" target="_blank" rel="noopener" href="${esc(cobrar(f))}">Cobrar no WhatsApp</a></p>
-        <form data-form="quitar${n}" data-nome="${esc(f.nome)}">${campo('Quanto pagou (R$)', 'valor', dec(L.saldo(f)))}<label>Como pagou<select name="forma">${L.FORMAS.map((x) => `<option>${x}</option>`).join('')}</select></label><button class="principal">Receber</button></form></div>`).join('') || '<p>Ninguém devendo. Para vender fiado, escolha "Fiado" no pagamento da comanda.</p>'}`;
+    const total = devem.reduce((s, f) => s + L.saldo(f), 0);
+    return `<div class="estreita"><div class="topo"><h1>Fiado</h1>${total ? `<span class="placa" style="font-size:26px">${rs(total)}</span>` : ''}</div>
+      ${devem.length ? `<div class="lista">${devem.map((f) => `<button data-folha="fiado" data-nome="${esc(f.nome)}"><span class="linha"><span><b>${esc(f.nome)}</b><small>desde ${new Date(f.lancamentos[0].em).toLocaleDateString('pt-BR')}</small></span><span class="valor">${rs(L.saldo(f))}</span></span></button>`).join('')}</div>`
+        : '<div class="vazio"><h3>Ninguém devendo</h3><p>Para vender fiado, escolha "Fiado" na hora de receber a comanda.</p></div>'}</div>`;
   },
   brasa() {
     const pedidos = L.pedidosNaFila(estado), somas = {};
-    estado.fila.forEach((f) => { somas[f.nome] = (somas[f.nome] || 0) + f.qtd; });
-    return `<h1>Churrasqueira</h1>
-      ${pedidos.length ? `<div class="cartao"><b>Para assar agora</b>${Object.entries(somas).map(([n, q]) => `<div class="linha"><span>${esc(n)}</span><b class="total">${q}</b></div>`).join('')}</div><h2>Pedidos, do mais antigo ao mais novo</h2>` : '<p>Nenhum pedido esperando.</p>'}
-      ${pedidos.map((p) => { const min = Math.max(0, Math.floor((Date.now() - p.desde) / 60000)); return `<div class="cartao"><div class="linha"><b>${esc(p.comanda)}</b><span class="${min >= 15 ? 'baixo' : ''}">${min ? 'há ' + min + ' min' : 'agora'}</span></div>
-        ${p.itens.map((i) => `<div class="espera">${i.qtd}x ${esc(i.nome)}</div>`).join('')}<button class="principal" data-pronto="${p.comandaId}">Pronto</button></div>`; }).join('')}`;
+    estado.fila.forEach((f) => { (somas[f.nome] ||= { qtd: 0, id: f.produtoId }).qtd += f.qtd; });
+    if (!pedidos.length) return '<div class="topo"><h1>Churrasqueira</h1></div><div class="vazio"><h3>Nada para assar</h3><p>Os pedidos aparecem aqui assim que entram na comanda.</p></div>';
+    const ehEspeto = (id) => (estado.produtos.find((p) => p.id === id) || {}).categoria === 'Espetos';
+    return `<div class="topo"><h1>Para assar agora</h1></div>
+      <div class="assar">${Object.entries(somas).map(([n, s]) => `<div class="${ehEspeto(s.id) ? '' : 'so'}"><span class="qtd">${s.qtd}</span><span class="nome">${esc(n)}</span>${ehEspeto(s.id) ? `<span class="espetos">${espeto.repeat(Math.min(s.qtd, 20))}</span>` : ''}</div>`).join('')}</div>
+      <h2>${plural(pedidos.length, 'pedido', 'pedidos')} na fila</h2>
+      <div class="pedidos">${pedidos.map((p) => { const min = Math.max(0, Math.floor((Date.now() - p.desde) / 60000));
+        return `<div class="pedido ${min >= 15 ? 'atraso' : min >= 8 ? 'espera' : ''}"><div class="linha"><h3>${esc(p.comanda)}</h3><span class="tempo">${min >= 15 ? 'Atrasado, ' : ''}${min ? min + ' min' : 'agora'}</span></div>
+          <ul>${p.itens.map((i) => `<li><b>${i.qtd}</b>${esc(i.nome)}</li>`).join('')}</ul><button class="grande" data-pronto="${p.comandaId}">Pronto</button></div>`; }).join('')}</div>`;
+  },
+  gestao() {
+    const r = L.resumo(estado), a = acabando().length, item = (alvo, nome, sub, valor = '') => `<button data-aba="${alvo}"><span class="linha"><span><b>${nome}</b><small>${sub}</small></span><span class="valor">${valor}</span></span></button>`;
+    return `<div class="estreita"><div class="topo"><h1>Gestão</h1></div>
+      <div class="lista">${item('dia', 'Fechar o dia', estado.conflitos.length ? `<span class="baixo">${plural(estado.conflitos.length, 'caso', 'casos')} para conferir</span>` : plural(r.vendas, 'venda', 'vendas') + ' hoje', rs(r.vendido))}
+      ${item('estoque', 'Estoque', a ? `<span class="baixo">${plural(a, 'produto acabando', 'produtos acabando')}</span>` : 'Tudo em ordem')}
+      ${item('precos', 'Preços e taxas', plural(estado.produtos.length, 'produto', 'produtos'))}
+      ${EM_REDE ? item('conectar', 'Conectar celular', conectado === true ? 'Este aparelho está sincronizado' : 'Este aparelho está sem conexão') : ''}
+      ${item('copia', 'Cópia dos dados', 'Guardar ou restaurar')}</div></div>`;
   },
   estoque() {
-    const baixos = estado.produtos.filter((p) => p.estoque <= p.minimo);
-    return `<h1>Estoque</h1>
-      ${baixos.length ? `<div class="cartao baixo">Está acabando: ${baixos.map((p) => esc(p.nome) + ' (' + p.estoque + ')').join(', ')}</div>` : ''}
-      <div class="cartao">${estado.produtos.map((p) => `<div class="linha"><span>${esc(p.nome)}</span><b class="${p.estoque <= p.minimo ? 'baixo' : ''}">${p.estoque}</b></div>`).join('') || 'Sem produtos. Cadastre na aba Preços.'}
-      <hr>${estado.carnes.map((c) => `<div class="linha"><span>${esc(c.nome)} (${rs(c.custoKg)}/kg)</span><b>${c.kg.toLocaleString('pt-BR')} kg</b></div>`).join('')}</div>
-      <h2>Comprei carne</h2>
-      <form data-form="comprar" class="cartao">${campo('Qual carne', 'nome', '', 'text')}${campo('Quantos kg', 'kg')}${campo('Quanto paguei no total (R$)', 'valor')}<button class="principal">Guardar compra</button></form>
-      <h2>Montei espetos</h2>
-      <form data-form="montar" class="cartao">
-        <label>Carne<select name="carne">${opcoes(estado.carnes)}</select></label>
-        <label>Virou qual produto<select name="produto">${opcoes(estado.produtos.filter((p) => p.categoria === 'Espetos'))}</select></label>
-        ${campo('Kg usados', 'kg')}${campo('Quantos espetos fiz', 'qtd', '', 'numeric')}${campo('Palito, tempero, carvão e embalagem por espeto (R$)', 'extra', '0,80')}
-        <button class="principal">Guardar</button></form>
-      <h2>Estragou ou sobrou e foi fora</h2>
-      <form data-form="perda" class="cartao"><label>Produto<select name="produto">${opcoes(estado.produtos)}</select></label>${campo('Quantos', 'qtd', '', 'numeric')}<button>Registrar perda</button></form>`;
+    return `<div class="estreita">${voltarGestao('Estoque')}
+      <div class="rapidos"><button data-folha="comprar">Comprei carne</button><button data-folha="montar">Montei espetos</button><button data-folha="perda">Registrar perda</button></div>
+      <h2>Pronto para vender</h2><div class="lista">${estado.produtos.slice().sort((a, b) => (b.estoque <= b.minimo) - (a.estoque <= a.minimo)).map((p) => `<div class="linha"><span>${esc(p.nome)}${p.estoque <= p.minimo ? `<br><small class="baixo">${p.estoque > 0 ? 'Acabando' : 'Acabou'}</small>` : ''}</span><span class="valor">${p.estoque}</span></div>`).join('') || '<p>Sem produtos. Cadastre em Preços e taxas.</p>'}</div>
+      <h2>Carne crua</h2><div class="lista">${estado.carnes.map((c) => `<div class="linha"><span>${esc(c.nome)}<br><small>${rs(c.custoKg)} o quilo</small></span><span class="valor">${c.kg.toLocaleString('pt-BR')} kg</span></div>`).join('') || '<p>Nenhuma compra registrada.</p>'}</div></div>`;
   },
   precos() {
-    const p = estado.produtos.find((x) => x.id === editando) || {};
-    return `<h1>Preços</h1>
-      ${estado.produtos.map((x) => { const s = x.preco - x.custo; return `<div class="cartao linha"><div><b>${esc(x.nome)}</b><br>Custa ${rs(x.custo)}, vende ${rs(x.preco)}<br><span class="${s <= 0 ? 'baixo' : ''}">Sobra ${rs(s)} (${Math.round((s / x.preco) * 100)}%)</span></div><button data-editar="${x.id}">Editar</button></div>`; }).join('')}
-      <p><small>A sobra não desconta aluguel, ajudante nem taxa da maquininha. A taxa entra no fechamento do dia.</small></p>
-      <h2>Taxas da maquininha</h2>
-      <form data-form="taxas" class="cartao">${['Pix', 'Débito', 'Crédito'].map((k) => campo(k + ' (%)', k, dec(estado.taxas[k] || 0))).join('')}<button class="principal">Salvar taxas</button></form>
-      <h2>${p.id ? 'Editar produto' : 'Novo produto'}</h2>
-      <form data-form="produto" class="cartao">${campo('Nome', 'nome', p.nome, 'text')}
-        <label>Categoria<select name="categoria">${['Espetos', 'Bebidas', 'Porções'].map((c) => `<option ${c === p.categoria ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
-        ${campo('Preço de venda (R$)', 'preco', p.id ? dec(p.preco) : '')}${campo('Custo (R$)', 'custo', p.id ? dec(p.custo) : '')}
-        ${campo('Quantidade no estoque', 'estoque', p.estoque, 'numeric')}${campo('Avisar quando chegar em', 'minimo', p.minimo, 'numeric')}
-        <button class="principal">Salvar</button>${p.id ? '<button type="button" data-novo>Cancelar edição</button><button type="button" data-excluir>Excluir produto</button>' : ''}</form>`;
+    return `<div class="estreita">${voltarGestao('Preços e taxas')}<button class="principal grande" data-folha="produto">Novo produto</button>
+      <h2>Produtos</h2><div class="lista">${estado.produtos.map((x) => { const s = x.preco - x.custo; return `<button data-folha="produto" data-id="${x.id}"><span class="linha"><span><b>${esc(x.nome)}</b><small class="${s <= 0 ? 'baixo' : ''}">Custa ${rs(x.custo)}, sobra ${rs(s)}</small></span><span class="valor">${rs(x.preco)}</span></span></button>`; }).join('') || '<p>Nenhum produto ainda.</p>'}</div>
+      <p class="apoio">A sobra ainda não desconta aluguel, ajudante e taxa da maquininha.</p>
+      <h2>Taxas da maquininha</h2><div class="lista"><button data-folha="taxas"><span class="linha"><span>${['Pix', 'Débito', 'Crédito'].map((k) => k + ' ' + dec(estado.taxas[k] || 0) + '%').join(', ')}</span><b style="font-size:17px">Mudar</b></span></button></div></div>`;
   },
   dia() {
     const r = L.resumo(estado);
-    const linha = (a, b) => `<div class="linha"><span>${a}</span><b>${b}</b></div>`;
-    return `<h1>Fechar o dia</h1>
-      <div class="cartao">${linha('Vendas', r.vendas)}${linha('Total vendido', rs(r.vendido))}
-      ${Object.entries(r.porForma).map(([f, v]) => linha('· ' + f, rs(v))).join('')}
-      ${linha('Custo do que vendeu', rs(r.custo))}${linha('Perdas', rs(r.perdas))}${linha('Taxas da maquininha', rs(r.taxas))}${linha('Sobra (antes das outras despesas)', rs(r.sobra))}</div>
-      <div class="cartao">${linha('Fiado antigo recebido hoje', rs(r.fiadoRecebido))}${linha('Dinheiro que entrou no caixa', rs(r.dinheiro))}</div>
-      <button class="principal" data-fechar>Fechar o dia</button>
-      <h2>Dias anteriores</h2>
-      <div class="cartao">${estado.dias.slice().reverse().map((d) => linha(esc(d.data), rs(d.vendido) + ' · sobra ' + rs(d.sobra))).join('') || 'Nenhum ainda.'}</div>
-      ${estado.conflitos.length ? `<h2>Para conferir</h2><div class="cartao">${estado.conflitos.map((c) => `<p><b>${esc(c.oque)}</b> às ${new Date(c.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} não foi feito.<br>${esc(c.detalhe)}</p>`).join('')}</div>` : ''}
-      ${enderecos.length ? `<h2>Conectar outro celular</h2><div class="cartao">No mesmo Wi-Fi, abra este endereço no navegador do celular:${enderecos.map((u) => `<p><b class="link">${esc(u)}</b></p>`).join('')}</div>` : ''}
-      <h2>Cópia dos dados</h2>
-      <p><small>${EM_REDE ? 'Os dados ficam no computador da loja.' : 'Os dados ficam só neste aparelho.'} Baixe uma cópia de vez em quando.</small></p>
-      <div class="cartao linha"><button data-baixar>Baixar cópia</button><label>Restaurar cópia<input type="file" id="restaurar" accept=".json"></label><button data-zerar>Começar do zero</button></div>`;
+    return `<div class="estreita">${voltarGestao('Fechar o dia')}
+      ${estado.conflitos.length ? `<div class="lista" style="margin-bottom:16px"><h3 class="baixo">Para conferir</h3>${estado.conflitos.map((c) => `<div><b>${esc(c.oque)} às ${hora(c.em)} não foi feito</b><br>${esc(c.detalhe)}</div>`).join('')}</div>` : ''}
+      <div class="sobra"><span>Sobrou hoje</span><div class="placa">${rs(r.sobra)}</div><small>Antes de aluguel, ajudante e outras despesas</small></div>
+      <h2>Como chegou nesse valor</h2><div class="lista">${linha('Vendido', rs(r.vendido))}${linha('Custo do que vendeu', '− ' + rs(r.custo))}${linha('Perdas', '− ' + rs(r.perdas))}${linha('Taxas da maquininha', '− ' + rs(r.taxas))}</div>
+      <h2>Por onde entrou</h2><div class="lista">${Object.entries(r.porForma).map(([f, v]) => linha(f === 'Fiado' ? 'Fiado (ainda não entrou)' : f, rs(v))).join('') || '<p>Nenhuma venda ainda.</p>'}${r.fiadoRecebido ? linha('Fiado antigo recebido', rs(r.fiadoRecebido)) : ''}${linha('Dinheiro que deve ter na gaveta, fora o troco inicial', rs(r.dinheiro))}</div>
+      <p><button class="principal grande" data-fechar>Fechar o dia</button></p>
+      <h2>Dias anteriores</h2><div class="lista">${estado.dias.slice().reverse().map((d) => `<div class="linha"><span>${esc(d.data)}<br><small>Vendeu ${rs(d.vendido)}</small></span><span class="valor">${rs(d.sobra)}</span></div>`).join('') || '<p>O primeiro fechamento aparece aqui.</p>'}</div></div>`;
+  },
+  conectar() {
+    const qr = (u) => { const q = qrcode(0, 'M'); q.addData(u); q.make(); return q.createSvgTag({ scalable: true, margin: 2 }); };
+    return `<div class="estreita">${voltarGestao('Conectar celular')}
+      ${conectado === true ? enderecos.map((u) => `<div class="qr">${qr(u)}<b class="link" style="color:#12211b">${esc(u)}</b></div>`).join('') || '<div class="vazio">O computador está sem Wi-Fi.</div>' : '<div class="vazio">Sem conexão com o computador da loja.</div>'}
+      <p>Coloque o celular no mesmo Wi-Fi e aponte a câmera para o código.</p><p class="apoio">Mostre só para a equipe: quem tem este código pode ver e mudar tudo.</p></div>`;
+  },
+  copia() {
+    return `<div class="estreita">${voltarGestao('Cópia dos dados')}<p>${EM_REDE ? 'Os dados ficam no computador da loja.' : 'Os dados ficam só neste aparelho.'} Guarde uma cópia toda semana.</p>
+      <p><button class="principal grande" data-baixar>Baixar cópia</button></p><h2>Restaurar</h2><label>Escolha a cópia que você baixou<input type="file" id="restaurar" accept=".json"></label>
+      <h2>Apagar tudo</h2><button class="perigo" data-zerar>Começar do zero</button></div>`;
   },
 };
 
-// Mostra só os campos da forma de pagamento escolhida.
+const folhas = {
+  abrir() {
+    const abertas = new Set(estado.comandas.map((c) => c.nome.toLowerCase())), mesas = Array.from({ length: 12 }, (_, i) => 'Mesa ' + (i + 1)).filter((m) => !abertas.has(m.toLowerCase()));
+    return ['Nova comanda', `<div class="rapidos">${mesas.map((m) => `<button data-mesa="${m}">${m}</button>`).join('')}</div>
+      <h3 style="margin:20px 0 8px">Ou pelo nome</h3><form data-form="abrir">${campo('Nome do cliente (opcional)', 'nome', '', 'text')}<button class="principal grande">Abrir comanda</button></form>`];
+  },
+  conta() { const c = comandaAtual(); return c && !LARGO.matches ? [esc(c.nome), conta(c)] : null; },
+  fiado({ nome }) {
+    const f = estado.fiados.find((x) => x.nome === nome); if (!f || !L.saldo(f)) return null;
+    const fone = f.fone.length === 10 || f.fone.length === 11 ? '55' + f.fone : f.fone;
+    const texto = `Oi, ${f.nome}! Tudo bem? Passando para lembrar do seu fiado no espetinho: ${rs(L.saldo(f))}. Quando puder acertar, me avisa por aqui. Obrigado!`;
+    return [esc(f.nome), `<div class="total" style="margin-top:4px"><span>Deve</span><span>${rs(L.saldo(f))}</span></div>
+      <a class="botao" target="_blank" rel="noopener" href="https://wa.me/${fone}?text=${encodeURIComponent(texto)}">Cobrar no WhatsApp</a>
+      <h3 style="margin:22px 0 10px">Receber</h3><form data-form="quitar" data-nome="${esc(f.nome)}">${formas(L.FORMAS)}${campo('Quanto pagou (R$)', 'valor', dec(L.saldo(f)))}<button class="principal grande">Receber</button></form>
+      <h3 style="margin:22px 0 4px">Histórico</h3><div class="itens">${f.lancamentos.map((l) => `<div><span>${l.valor < 0 ? 'Pagou em ' : ''}${esc(l.oque)}<br><small>${new Date(l.em).toLocaleDateString('pt-BR')}</small></span><span></span><b>${rs(l.valor)}</b></div>`).join('')}</div>`];
+  },
+  comprar: () => ['Comprei carne', `<form data-form="comprar">${campo('Qual carne', 'nome', '', 'text')}
+    ${estado.carnes.length ? `<div class="rapidos">${estado.carnes.map((c) => `<button type="button" data-carne="${esc(c.nome)}">${esc(c.nome)}</button>`).join('')}</div>` : ''}
+    <div class="dupla">${campo('Quantos kg', 'kg')}${campo('Total pago (R$)', 'valor')}</div><button class="principal grande">Guardar compra</button></form>`],
+  montar: () => ['Montei espetos', estado.carnes.length ? `<form data-form="montar"><label>Carne usada<select name="carne">${opcoes(estado.carnes)}</select></label>
+    <label>Virou qual espeto<select name="produto">${opcoes(estado.produtos.filter((p) => p.categoria === 'Espetos'))}</select></label>
+    <div class="dupla">${campo('Kg usados', 'kg')}${campo('Quantos espetos', 'qtd', '', 'numeric')}</div>${campo('Palito, tempero, carvão e embalagem, por espeto (R$)', 'extra', '0,80')}
+    <button class="principal grande">Guardar espetos</button></form>` : '<p>Registre primeiro a compra da carne.</p><button class="grande" data-folha="comprar">Comprei carne</button>'],
+  perda: () => ['Registrar perda', `<form data-form="perda"><label>O que foi perdido<select name="produto">${opcoes(estado.produtos)}</select></label>${campo('Quantos', 'qtd', '', 'numeric')}<button class="principal grande">Registrar perda</button></form>`],
+  taxas: () => ['Taxas da maquininha', `<p class="apoio">Veja no aplicativo da sua maquininha. Vale para os próximos pagamentos.</p><form data-form="taxas">${['Pix', 'Débito', 'Crédito'].map((k) => campo(k + ' (%)', k, dec(estado.taxas[k] || 0))).join('')}<button class="principal grande">Salvar taxas</button></form>`],
+  produto({ id }) {
+    const p = id ? estado.produtos.find((x) => x.id === id) : {}; if (!p) return null;
+    return [id ? 'Editar produto' : 'Novo produto', `<form data-form="produto">${campo('Nome', 'nome', p.nome, 'text')}
+      <label>Categoria<select name="categoria">${['Espetos', 'Bebidas', 'Porções'].map((c) => `<option ${c === p.categoria ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
+      <div class="dupla">${campo('Preço de venda (R$)', 'preco', id ? dec(p.preco) : '')}${campo('Custo (R$)', 'custo', id ? dec(p.custo) : '')}</div>
+      <div class="dupla">${campo('Tem no estoque', 'estoque', p.estoque, 'numeric')}${campo('Avisar quando restar', 'minimo', p.minimo, 'numeric')}</div>
+      <button class="principal grande">Salvar produto</button>${id ? '<button type="button" class="simples perigo" data-excluir>Excluir produto</button>' : ''}</form>`];
+  },
+  confirmar: ({ titulo, texto, botao, perigo }) => [titulo, `<p>${texto}</p><p><button class="principal grande ${perigo ? 'perigo' : ''}" data-confirmar>${botao}</button></p><button class="grande" data-fechar-folha>Voltar</button>`],
+};
+
+const comandaAtual = () => estado.comandas.find((c) => c.id === atual);
+const nomeProduto = (id) => (estado.produtos.find((p) => p.id === id) || {}).nome || '';
+const nomeComanda = () => (comandaAtual() || {}).nome || '';
+const faltaAtual = () => (comandaAtual() ? L.falta(comandaAtual()) : 0);
+const abrirFolha = (tipo, dados = {}) => { folha = { tipo, ...dados }; desenhar(); $('#folha').scrollTop = 0; };
+const fecharFolha = () => { folha = null; desenhar(); };
+const confirmar = (titulo, texto, botao, acao, perigo = false) => abrirFolha('confirmar', { titulo, texto, botao, acao, perigo });
+
+// Mostra os campos da forma escolhida, o troco e o valor no botão.
 function ajustarPagamento() {
-  const s = $('[data-form=pagar] [name=forma]'); if (!s) return;
-  document.querySelectorAll('[data-so]').forEach((el) => { el.hidden = el.dataset.so !== s.value; });
+  const f = $('[data-form=pagar]'); if (!f) return;
+  const forma = f.elements.forma.value, valor = cent(f.elements.valor.value) || 0, dado = cent(f.elements.recebido.value);
+  f.querySelectorAll('[data-so]').forEach((el) => { el.hidden = el.dataset.so !== forma; });
+  const t = f.querySelector('[data-troco]'); t.hidden = !(dado > valor);
+  t.innerHTML = `<span>Troco</span><span>${rs(dado - valor || 0)}</span>`;
+  f.querySelector('[data-receber]').textContent = forma === 'Fiado' ? `Anotar ${rs(valor)} no fiado` : `Receber ${rs(valor)}`;
 }
 
 function desenhar() {
+  const focoBotao = document.activeElement && document.activeElement.tagName === 'BUTTON' ? JSON.stringify(document.activeElement.dataset) : null;
   $('#tela').innerHTML = telas[aba]();
+  const c = aba === 'vender' && comandaAtual(), gestao = ['gestao', 'estoque', 'precos', 'dia', 'conectar', 'copia'].includes(aba);
+  const qtd = c ? c.itens.reduce((s, i) => s + i.qtd, 0) : 0, barra = !!c && !LARGO.matches;
+  $('#barra').hidden = !barra; $('nav').hidden = barra;
+  if (barra) $('#barra').innerHTML = `<button class="principal grande" data-folha="conta"><span>${qtd ? 'Ver conta, ' + plural(qtd, 'item', 'itens') : 'Conta vazia'}</span><span>${rs(L.falta(c))}</span></button>`;
+  document.body.classList.toggle('noite', aba === 'brasa');
+
+  const dlg = $('#folha'), corpo = folha && folhas[folha.tipo](folha);
+  if (corpo) {
+    $('#folha-corpo').innerHTML = `<div class="topo"><h2 id="folha-titulo" style="margin:0">${corpo[0]}</h2>${folha.tipo === 'confirmar' ? '' : '<button data-fechar-folha>Fechar</button>'}</div>${corpo[1]}`;
+    if (!dlg.open) dlg.showModal();
+  } else { folha = null; if (dlg.open) dlg.close(); $('#folha-corpo').innerHTML = ''; }
+  (dlg.open ? dlg : document.body).append($('#aviso')); // o aviso precisa ficar por cima da folha
+
   ajustarPagamento();
-  document.querySelectorAll('nav button').forEach((b) => b.toggleAttribute('aria-current', b.dataset.aba === aba));
-  const n = L.pedidosNaFila(estado).length;
-  $('nav [data-aba=brasa]').textContent = 'Churrasqueira' + (n ? ' (' + n + ')' : '');
+  document.querySelectorAll('nav button').forEach((b) => (b.dataset.aba === (gestao ? 'gestao' : aba) ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+  const n = L.pedidosNaFila(estado).length, m = $('.conta-nav'); m.hidden = !n; m.textContent = n;
+  if (focoBotao && document.activeElement === document.body) {
+    const b = [...document.querySelectorAll('button')].find((x) => JSON.stringify(x.dataset) === focoBotao); if (b) b.focus({ preventScroll: true });
+  }
 }
 
-const nomeProduto = (id) => (estado.produtos.find((p) => p.id === id) || {}).nome || '';
-const comandaAtual = () => estado.comandas.find((c) => c.id === atual);
-const nomeComanda = () => (comandaAtual() || {}).nome || '';
-const faltaAtual = () => (comandaAtual() ? L.falta(comandaAtual()) : 0);
+function irPara(tela) { aba = tela; folha = null; desenhar(); scrollTo(0, 0); }
+function abrirComanda(nome) {
+  const id = agir('abrir', { nome, novoId: novoId() }, nome);
+  if (id) { atual = id; irPara('vender'); }
+}
 
 document.addEventListener('click', (ev) => {
+  if (ev.target.id === 'folha') return fecharFolha(); // toque fora da folha
   const b = ev.target.closest('button'); if (!b) return;
   const d = b.dataset;
-  if (d.aba) { aba = d.aba; editando = null; desenhar(); }
-  else if (d.abrir) { atual = +d.abrir; desenhar(); }
-  else if ('voltar' in d) { atual = null; desenhar(); }
+  if (d.aba) irPara(d.aba);
+  else if ('fecharFolha' in d) fecharFolha();
+  else if ('confirmar' in d) { const { acao } = folha; folha = null; desenhar(); acao(); }
+  else if ('desfazer' in d) { $('#aviso').hidden = true; if (avisar.desfazer) avisar.desfazer(); }
+  else if (d.folha) { if (d.folha !== 'conta' || comandaAtual().itens.length) abrirFolha(d.folha, { nome: d.nome, id: +d.id || null }); else avisar('Toque nos produtos para começar.'); }
+  else if (d.mesa) abrirComanda(d.mesa);
+  else if (d.abrir) { atual = +d.abrir; desenhar(); scrollTo(0, 0); }
+  else if ('voltar' in d) { atual = null; desenhar(); scrollTo(0, 0); }
   else if (d.add) agir('adicionar', { comanda: atual, produto: +d.add }, nomeComanda() + ', ' + nomeProduto(+d.add));
-  else if (d.tirar) { const i = estado.comandas.find((c) => c.id === atual).itens[+d.tirar]; agir('remover', { comanda: atual, produto: i.produtoId, preco: i.preco }, nomeComanda() + ', ' + i.nome); }
-  else if ('cancelar' in d && confirm('Cancelar esta comanda? Os itens voltam ao estoque.')) agir('cancelar', { comanda: atual }, nomeComanda());
-  else if (d.editar) { editando = +d.editar; desenhar(); $('[data-form=produto]').scrollIntoView(); }
-  else if (d.pronto) agir('pronto', { comanda: +d.pronto });
-  else if ('excluir' in d && confirm('Excluir este produto? As vendas já feitas continuam registradas.')) {
-    const id = editando; editando = null;
-    if (!agir('excluir', { id }, nomeProduto(id))) editando = id;
+  else if (d.tirar) { const i = comandaAtual().itens[+d.tirar]; agir('remover', { comanda: atual, produto: i.produtoId, preco: i.preco }, nomeComanda() + ', ' + i.nome); }
+  else if ('cancelar' in d) {
+    const c = comandaAtual(), acao = () => { if (agir('cancelar', { comanda: c.id }, c.nome)) { atual = null; desenhar(); avisar('Comanda cancelada.'); } };
+    if (c.itens.length) confirmar('Cancelar ' + esc(c.nome) + '?', 'Os itens voltam para o estoque e saem da churrasqueira.', 'Cancelar comanda', acao, true); else acao();
   }
-  else if (d.dividir) $('[data-form=pagar] [name=valor]').value = dec(Math.ceil(faltaAtual() / +d.dividir));
+  else if (d.pronto) {
+    const itens = copiar(estado.fila.filter((f) => f.comandaId === +d.pronto)), nome = itens[0].comanda;
+    if (agir('pronto', { comanda: +d.pronto })) avisar(nome + ' saiu da brasa.', () => agir('refila', { itens }));
+  }
+  else if ('excluir' in d) { const { id } = folha; confirmar('Excluir ' + esc(nomeProduto(id)) + '?', 'As vendas já feitas continuam registradas.', 'Excluir produto', () => { if (agir('excluir', { id }, nomeProduto(id))) avisar('Produto excluído.'); }, true); }
+  else if (d.pessoas) { divisao = { comanda: atual, n: Math.max(1, +d.pessoas) }; const i = $('[data-form=pagar] [name=valor]'); i.value = i.defaultValue; redesenhar(); }
+  else if (d.nota) { $('[data-form=pagar] [name=recebido]').value = d.nota + ',00'; ajustarPagamento(); }
   else if (d.cliente) $('[data-form=pagar] [name=cliente]').value = d.cliente;
-  else if ('novo' in d) { editando = null; desenhar(); }
-  else if ('fechar' in d && confirm(estado.fila.length ? 'Ainda há pedidos na churrasqueira. Fechar o dia limpa essa fila. Fechar mesmo assim?' : 'Fechar o dia?')) agir('fechar', { data: new Date().toLocaleDateString('pt-BR') });
+  else if (d.carne) $('[data-form=comprar] [name=nome]').value = d.carne;
+  else if ('fechar' in d && estado.comandas.length) avisar(plural(estado.comandas.length, 'comanda aberta', 'comandas abertas') + '. Receba ou cancele antes de fechar o dia.');
+  else if ('fechar' in d) confirmar('Fechar o dia?', (estado.fila.length ? 'Ainda há pedidos na churrasqueira, e fechar limpa essa fila. ' : '') + 'As vendas de hoje vão para o histórico e o dia começa do zero.', 'Fechar o dia', () => { if (agir('fechar', { data: new Date().toLocaleDateString('pt-BR') })) avisar('Dia fechado.'); });
   else if ('baixar' in d) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(estado)], { type: 'application/json' }));
     a.download = 'espetinho-copia.json'; a.click(); URL.revokeObjectURL(a.href);
-  } else if ('zerar' in d && confirm('Apagar TODOS os dados' + (EM_REDE ? ', em todos os aparelhos' : ' deste aparelho') + '? Não dá para desfazer.')) {
-    bloqueado = false; atual = null; agir('zerar');
-  }
+  } else if ('zerar' in d) confirmar('Apagar tudo?', 'Produtos, vendas, fiado e histórico somem' + (EM_REDE ? ' em todos os aparelhos' : '') + '. Não dá para desfazer.', 'Apagar tudo', () => { bloqueado = false; atual = null; agir('zerar'); }, true);
 });
 
+document.addEventListener('input', (ev) => { if (ev.target.closest('[data-form=pagar]')) ajustarPagamento(); });
 document.addEventListener('change', async (ev) => {
-  if (ev.target.tagName === 'SELECT') { ev.target.dataset.mexido = '1'; ajustarPagamento(); }
+  if (ev.target.tagName === 'SELECT') ev.target.dataset.mexido = '1';
   if (ev.target.id !== 'restaurar' || !ev.target.files[0]) return;
   try {
     const novo = L.validar(JSON.parse(await ev.target.files[0].text()));
-    if (!confirm('Trocar os dados atuais pelos da cópia?')) return;
-    bloqueado = false; atual = null; agir('restaurar', { dados: novo });
+    confirmar('Restaurar esta cópia?', 'Ela substitui os dados atuais' + (EM_REDE ? ' em todos os aparelhos.' : '.'), 'Restaurar cópia', () => { bloqueado = false; atual = null; if (agir('restaurar', { dados: novo })) avisar('Cópia restaurada.'); }, true);
   } catch (erro) { avisar('Essa cópia não pôde ser lida.'); }
 });
 
 document.addEventListener('submit', (ev) => {
   ev.preventDefault();
   const f = ev.target, v = Object.fromEntries(new FormData(f));
+  // Só fecha a folha se deu certo; com erro, o que foi digitado continua lá.
+  const guardar = (r, msg) => { if (r !== undefined) { fecharFolha(); avisar(msg(r)); } };
   const acoes = {
-    abrir: () => { const id = agir('abrir', { nome: v.nome, novoId: novoId() }, v.nome); if (id) { atual = id; desenhar(); } },
+    abrir: () => abrirComanda(v.nome),
     pagar: () => {
-      const id = atual, valor = cent(v.valor), a = { comanda: id, forma: v.forma, valor, recebido: cent(v.recebido) || 0, total: faltaAtual() };
+      const nome = nomeComanda(), valor = cent(v.valor), a = { comanda: atual, forma: v.forma, valor, recebido: v.recebido.trim() ? cent(v.recebido) || 0 : valor, total: faltaAtual() };
       if (v.forma === 'Fiado') a.cliente = { nome: v.cliente, fone: v.fone };
-      const t = agir('pagar', a, nomeComanda() + ', ' + rs(valor || 0) + ' em ' + v.forma);
+      const n = pessoas(), t = agir('pagar', a, nome + ', ' + rs(valor || 0) + ' em ' + v.forma, () => { divisao = { comanda: atual, n: Math.max(1, n - 1) }; });
       if (t === undefined) return;
       const resta = faltaAtual();
-      if (!resta) { atual = null; desenhar(); }
-      avisar((v.forma === 'Fiado' ? 'Anotado no fiado.' : 'Recebido!') + (t > 0 && t !== true ? ' Troco: ' + rs(t) + '.' : '') + (resta ? ' Ainda falta ' + rs(resta) + '.' : ''));
+      if (!resta) { atual = null; folha = null; desenhar(); scrollTo(0, 0); }
+      avisar((v.forma === 'Fiado' ? 'Anotado no fiado.' : 'Recebido.') + (t > 0 && t !== true ? ' Troco: ' + rs(t) + '.' : '') + (resta ? ' Falta ' + rs(resta) + '.' : ' ' + nome + ' fechada.'));
     },
-    quitar: () => { if (agir('quitar', { nome: f.dataset.nome, valor: cent(v.valor), forma: v.forma }, f.dataset.nome)) avisar('Recebido de ' + f.dataset.nome + '.'); },
-    taxas: () => { if (agir('taxas', { Pix: cent(v.Pix), 'Débito': cent(v['Débito']), 'Crédito': cent(v['Crédito']) })) avisar('Taxas salvas.'); },
-    comprar: () => agir('comprar', { nome: v.nome, kg: num(v.kg), valor: cent(v.valor), novoId: novoId() }, v.nome),
-    montar: () => { const u = agir('montar', { carne: +v.carne, produto: +v.produto, kg: num(v.kg), qtd: num(v.qtd), extra: cent(v.extra) }, nomeProduto(+v.produto)); if (u !== undefined) avisar('Guardado. Cada espeto saiu por ' + rs(u) + '.'); },
-    perda: () => agir('perder', { produto: +v.produto, qtd: num(v.qtd) }, nomeProduto(+v.produto)),
-    produto: () => { const antes = editando; editando = null; const p = estado.produtos.find((x) => x.id === antes), dados = { nome: v.nome, categoria: v.categoria, preco: cent(v.preco), custo: cent(v.custo), minimo: num(v.minimo) };
-      if (!agir('produto', p ? { ...dados, id: antes, ajuste: num(v.estoque) - p.estoque } : { ...dados, novoId: novoId(), estoque: num(v.estoque) }, v.nome)) editando = antes; },
+    quitar: () => guardar(agir('quitar', { nome: f.dataset.nome, valor: cent(v.valor), forma: v.forma }, f.dataset.nome), () => 'Recebido de ' + f.dataset.nome + '.'),
+    taxas: () => guardar(agir('taxas', { Pix: cent(v.Pix), 'Débito': cent(v['Débito']), 'Crédito': cent(v['Crédito']) }), () => 'Taxas salvas.'),
+    comprar: () => guardar(agir('comprar', { nome: v.nome, kg: num(v.kg), valor: cent(v.valor), novoId: novoId() }, v.nome), () => 'Compra guardada.'),
+    montar: () => guardar(agir('montar', { carne: +v.carne, produto: +v.produto, kg: num(v.kg), qtd: num(v.qtd), extra: cent(v.extra) }, nomeProduto(+v.produto)), (u) => 'Espetos guardados. Cada um saiu por ' + rs(u) + '.'),
+    perda: () => guardar(agir('perder', { produto: +v.produto, qtd: num(v.qtd) }, nomeProduto(+v.produto)), () => 'Perda registrada.'),
+    produto: () => {
+      const p = estado.produtos.find((x) => x.id === folha.id), dados = { nome: v.nome, categoria: v.categoria, preco: cent(v.preco), custo: cent(v.custo), minimo: num(v.minimo) };
+      guardar(agir('produto', p ? { ...dados, id: p.id, ajuste: num(v.estoque) - p.estoque } : { ...dados, novoId: novoId(), estoque: num(v.estoque) }, v.nome), () => 'Produto salvo.');
+    },
   };
-  (f.dataset.nome ? acoes.quitar : acoes[f.dataset.form])();
+  acoes[f.dataset.form]();
 });
 
+$('#folha').addEventListener('close', () => { if (folha) fecharFolha(); }); // tecla Esc
+LARGO.addEventListener('change', redesenhar);
 carregar();
 desenhar();
-setInterval(() => { if (aba === 'brasa') desenhar(); }, 30000); // atualiza os minutos de espera
+setInterval(() => { if (aba === 'brasa' && !folha) desenhar(); }, 30000); // atualiza os minutos de espera
 if (EM_REDE) { sincronizar(); setInterval(sincronizar, 2000); addEventListener('online', sincronizar); }

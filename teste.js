@@ -124,3 +124,12 @@ test('registros feitos antes desta versão continuam valendo', () => {
   assert.equal(n.conflitos.length, 0);
   assert.deepEqual(L.resumo(n).porForma, { Pix: 500, 'Cartão': 800 });
 });
+
+test('desfazer o Pronto devolve o pedido para a fila', () => {
+  const e = L.exemplo(), id = L.abrirComanda(e, 'A'), p = e.produtos[0];
+  L.adicionar(e, id, p.id, 5); L.adicionar(e, id, p.id, 6);
+  const itens = JSON.parse(JSON.stringify(e.fila));
+  L.pronto(e, id); L.adicionar(e, id, p.id, 9);
+  L.executar(e, { tipo: 'refila', a: { itens } });
+  assert.deepEqual([e.fila.length, e.fila[0].qtd, e.fila[0].desde], [1, 3, 5]);
+});

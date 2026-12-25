@@ -4,7 +4,8 @@ const L = require('./logica.js');
 const PASTA = process.env.DADOS || path.join(__dirname, 'dados');
 const PORTA = Number(process.env.PORTA || 4321);
 const ARQ = path.join(PASTA, 'registros.jsonl'), CFG = path.join(PASTA, 'config.json');
-const PAGINAS = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/logica.js': ['logica.js', 'text/javascript'], '/estilo.css': ['estilo.css', 'text/css'] };
+const PAGINAS = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/logica.js': ['logica.js', 'text/javascript'], '/estilo.css': ['estilo.css', 'text/css'], '/qr.js': ['qr.js', 'text/javascript'] };
+fs.readdirSync(path.join(__dirname, 'fontes')).filter((f) => f.endsWith('.woff2')).forEach((f) => { PAGINAS['/fontes/' + f] = ['fontes/' + f, 'font/woff2']; });
 
 fs.mkdirSync(PASTA, { recursive: true });
 if (!fs.existsSync(CFG)) {
@@ -24,7 +25,7 @@ const vistos = new Set(ops.map((o) => o.id));
 const enderecos = () => Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4' && !i.internal).map((i) => `http://${i.address}:${PORTA}/#${chave}`);
 
 const servidor = http.createServer((req, res) => {
-  const enviar = (codigo, corpo, tipo = 'application/json') => { res.writeHead(codigo, { 'Content-Type': tipo + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(corpo); };
+  const enviar = (codigo, corpo, tipo = 'application/json') => { res.writeHead(codigo, { 'Content-Type': tipo.startsWith('font') ? tipo : tipo + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(corpo); };
   const pagina = PAGINAS[req.url.split('?')[0]];
   if (req.method === 'GET' && pagina) return enviar(200, fs.readFileSync(path.join(__dirname, pagina[0])), pagina[1]);
   if (req.method !== 'POST' || req.url !== '/sync') return enviar(404, '{}');
