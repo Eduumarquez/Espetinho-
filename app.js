@@ -101,6 +101,7 @@ function redesenhar() {
     if (m) { el.value = m[1]; el.dataset.mexido = '1'; }
     if (foco && chaveDe(el) === foco) { el.focus({ preventScroll: true }); if (pos != null) el.setSelectionRange(pos, pos); }
   });
+  ajustarPagamento();
   scrollTo(0, y);
 }
 
@@ -114,19 +115,36 @@ const telas = {
     if (!c) return `<h1>Vender</h1>
       <form data-form="abrir" class="cartao">${campo('Nome ou mesa (opcional)', 'nome', '', 'text')}<button class="principal">Nova comanda</button></form>
       <h2>Comandas abertas</h2>
-      ${estado.comandas.map((x) => `<button class="cartao linha" style="width:100%" data-abrir="${x.id}"><span>${esc(x.nome)}</span><b>${rs(L.total(x))}</b></button>`).join('') || '<p>Nenhuma.</p>'}`;
+      ${estado.comandas.map((x) => `<button class="cartao linha" style="width:100%" data-abrir="${x.id}"><span>${esc(x.nome)}</span><b>${rs(L.falta(x))}</b></button>`).join('') || '<p>Nenhuma.</p>'}`;
     const cats = [...new Set(estado.produtos.map((p) => p.categoria))];
     return `<div class="linha"><h1>${esc(c.nome)}</h1><button data-voltar>Voltar</button></div>
       ${cats.map((cat) => `<h2>${esc(cat)}</h2><div class="grade">${estado.produtos.filter((p) => p.categoria === cat).map((p) =>
         `<button data-add="${p.id}" ${p.estoque > 0 ? '' : 'disabled'}>${esc(p.nome)}<br><b>${rs(p.preco)}</b><br><small class="${p.estoque <= p.minimo ? 'baixo' : ''}">${p.estoque > 0 ? p.estoque + ' disponíveis' : 'acabou'}</small></button>`).join('')}</div>`).join('')}
       <h2>Comanda</h2>
       <div class="cartao">${c.itens.map((i, n) => `<div class="linha"><span>${i.qtd}x ${esc(i.nome)}</span><span>${rs(i.preco * i.qtd)} <button data-tirar="${n}" aria-label="Tirar um ${esc(i.nome)}">−</button></span></div>`).join('') || 'Toque num produto para adicionar.'}
-      <p class="total">Total ${rs(L.total(c))}</p></div>
+      ${(c.pagos || []).map((p) => `<div class="linha"><span>Pago: ${esc(p.forma)}</span><span>− ${rs(p.valor)}</span></div>`).join('')}
+      <p class="total">${L.pago(c) ? 'Falta' : 'Total'} ${rs(L.falta(c))}</p></div>
       <form data-form="pagar" class="cartao">
-        <label>Pagamento<select name="forma"><option>Pix</option><option>Cartão</option><option>Dinheiro</option></select></label>
-        ${campo('Valor recebido (só para dinheiro)', 'recebido')}
+        <label>Pagamento<select name="forma">${[...L.FORMAS, 'Fiado'].map((f) => `<option>${f}</option>`).join('')}</select></label>
+        ${campo('Quanto vai pagar agora (R$)', 'valor', dec(L.falta(c)))}
+        <div class="linha"><span>Dividir por</span>${[2, 3, 4, 5].map((n) => `<button type="button" data-dividir="${n}" aria-label="Dividir por ${n}">${n}</button>`).join('')}</div>
+        <div data-so="Dinheiro">${campo('Dinheiro que a pessoa entregou (R$)', 'recebido')}</div>
+        <div data-so="Fiado">${campo('Nome de quem vai ficar devendo', 'cliente', '', 'text')}${campo('WhatsApp com DDD (opcional)', 'fone', '', 'tel')}
+          ${estado.fiados.length ? `<div class="linha" style="justify-content:start">${estado.fiados.map((f) => `<button type="button" data-cliente="${esc(f.nome)}">${esc(f.nome)}</button>`).join('')}</div>` : ''}</div>
         <button class="principal">Receber</button></form>
       <button data-cancelar>Cancelar comanda</button>`;
+  },
+  fiado() {
+    const devem = estado.fiados.filter((f) => L.saldo(f) > 0).sort((a, b) => L.saldo(b) - L.saldo(a));
+    const cobrar = (f) => {
+      const fone = f.fone.length === 10 || f.fone.length === 11 ? '55' + f.fone : f.fone;
+      return 'https://wa.me/' + fone + '?text=' + encodeURIComponent(`Oi, ${f.nome}! Tudo bem? Passando para lembrar do seu fiado no espetinho: ${rs(L.saldo(f))}. Quando puder acertar, me avisa por aqui. Obrigado!`);
+    };
+    return `<h1>Fiado</h1><div class="cartao linha"><span>Total na rua</span><b class="total">${rs(devem.reduce((s, f) => s + L.saldo(f), 0))}</b></div>
+      ${devem.map((f, n) => `<div class="cartao"><div class="linha"><b>${esc(f.nome)}</b><b>${rs(L.saldo(f))}</b></div>
+        ${f.lancamentos.map((l) => `<div class="linha"><small>${new Date(l.em).toLocaleDateString('pt-BR')} · ${l.valor < 0 ? 'pagou em ' : ''}${esc(l.oque)}</small><small>${rs(l.valor)}</small></div>`).join('')}
+        <p><a class="botao" target="_blank" rel="noopener" href="${esc(cobrar(f))}">Cobrar no WhatsApp</a></p>
+        <form data-form="quitar${n}" data-nome="${esc(f.nome)}">${campo('Quanto pagou (R$)', 'valor', dec(L.saldo(f)))}<label>Como pagou<select name="forma">${L.FORMAS.map((x) => `<option>${x}</option>`).join('')}</select></label><button class="principal">Receber</button></form></div>`).join('') || '<p>Ninguém devendo. Para vender fiado, escolha "Fiado" no pagamento da comanda.</p>'}`;
   },
   brasa() {
     const pedidos = L.pedidosNaFila(estado), somas = {};
@@ -157,7 +175,9 @@ const telas = {
     const p = estado.produtos.find((x) => x.id === editando) || {};
     return `<h1>Preços</h1>
       ${estado.produtos.map((x) => { const s = x.preco - x.custo; return `<div class="cartao linha"><div><b>${esc(x.nome)}</b><br>Custa ${rs(x.custo)}, vende ${rs(x.preco)}<br><span class="${s <= 0 ? 'baixo' : ''}">Sobra ${rs(s)} (${Math.round((s / x.preco) * 100)}%)</span></div><button data-editar="${x.id}">Editar</button></div>`; }).join('')}
-      <p><small>A sobra não desconta aluguel, ajudante nem taxa da maquininha.</small></p>
+      <p><small>A sobra não desconta aluguel, ajudante nem taxa da maquininha. A taxa entra no fechamento do dia.</small></p>
+      <h2>Taxas da maquininha</h2>
+      <form data-form="taxas" class="cartao">${['Pix', 'Débito', 'Crédito'].map((k) => campo(k + ' (%)', k, dec(estado.taxas[k] || 0))).join('')}<button class="principal">Salvar taxas</button></form>
       <h2>${p.id ? 'Editar produto' : 'Novo produto'}</h2>
       <form data-form="produto" class="cartao">${campo('Nome', 'nome', p.nome, 'text')}
         <label>Categoria<select name="categoria">${['Espetos', 'Bebidas', 'Porções'].map((c) => `<option ${c === p.categoria ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
@@ -171,7 +191,8 @@ const telas = {
     return `<h1>Fechar o dia</h1>
       <div class="cartao">${linha('Vendas', r.vendas)}${linha('Total vendido', rs(r.vendido))}
       ${Object.entries(r.porForma).map(([f, v]) => linha('· ' + f, rs(v))).join('')}
-      ${linha('Custo do que vendeu', rs(r.custo))}${linha('Perdas', rs(r.perdas))}${linha('Sobra (antes das outras despesas)', rs(r.sobra))}</div>
+      ${linha('Custo do que vendeu', rs(r.custo))}${linha('Perdas', rs(r.perdas))}${linha('Taxas da maquininha', rs(r.taxas))}${linha('Sobra (antes das outras despesas)', rs(r.sobra))}</div>
+      <div class="cartao">${linha('Fiado antigo recebido hoje', rs(r.fiadoRecebido))}${linha('Dinheiro que entrou no caixa', rs(r.dinheiro))}</div>
       <button class="principal" data-fechar>Fechar o dia</button>
       <h2>Dias anteriores</h2>
       <div class="cartao">${estado.dias.slice().reverse().map((d) => linha(esc(d.data), rs(d.vendido) + ' · sobra ' + rs(d.sobra))).join('') || 'Nenhum ainda.'}</div>
@@ -183,8 +204,15 @@ const telas = {
   },
 };
 
+// Mostra só os campos da forma de pagamento escolhida.
+function ajustarPagamento() {
+  const s = $('[data-form=pagar] [name=forma]'); if (!s) return;
+  document.querySelectorAll('[data-so]').forEach((el) => { el.hidden = el.dataset.so !== s.value; });
+}
+
 function desenhar() {
   $('#tela').innerHTML = telas[aba]();
+  ajustarPagamento();
   document.querySelectorAll('nav button').forEach((b) => b.toggleAttribute('aria-current', b.dataset.aba === aba));
   const n = L.pedidosNaFila(estado).length;
   $('nav [data-aba=brasa]').textContent = 'Churrasqueira' + (n ? ' (' + n + ')' : '');
@@ -193,7 +221,7 @@ function desenhar() {
 const nomeProduto = (id) => (estado.produtos.find((p) => p.id === id) || {}).nome || '';
 const comandaAtual = () => estado.comandas.find((c) => c.id === atual);
 const nomeComanda = () => (comandaAtual() || {}).nome || '';
-const totalAtual = () => (comandaAtual() ? L.total(comandaAtual()) : 0);
+const faltaAtual = () => (comandaAtual() ? L.falta(comandaAtual()) : 0);
 
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) return;
@@ -210,6 +238,8 @@ document.addEventListener('click', (ev) => {
     const id = editando; editando = null;
     if (!agir('excluir', { id }, nomeProduto(id))) editando = id;
   }
+  else if (d.dividir) $('[data-form=pagar] [name=valor]').value = dec(Math.ceil(faltaAtual() / +d.dividir));
+  else if (d.cliente) $('[data-form=pagar] [name=cliente]').value = d.cliente;
   else if ('novo' in d) { editando = null; desenhar(); }
   else if ('fechar' in d && confirm(estado.fila.length ? 'Ainda há pedidos na churrasqueira. Fechar o dia limpa essa fila. Fechar mesmo assim?' : 'Fechar o dia?')) agir('fechar', { data: new Date().toLocaleDateString('pt-BR') });
   else if ('baixar' in d) {
@@ -222,7 +252,7 @@ document.addEventListener('click', (ev) => {
 });
 
 document.addEventListener('change', async (ev) => {
-  if (ev.target.tagName === 'SELECT') ev.target.dataset.mexido = '1';
+  if (ev.target.tagName === 'SELECT') { ev.target.dataset.mexido = '1'; ajustarPagamento(); }
   if (ev.target.id !== 'restaurar' || !ev.target.files[0]) return;
   try {
     const novo = L.validar(JSON.parse(await ev.target.files[0].text()));
@@ -236,14 +266,24 @@ document.addEventListener('submit', (ev) => {
   const f = ev.target, v = Object.fromEntries(new FormData(f));
   const acoes = {
     abrir: () => { const id = agir('abrir', { nome: v.nome, novoId: novoId() }, v.nome); if (id) { atual = id; desenhar(); } },
-    pagar: () => { const t = agir('pagar', { comanda: atual, forma: v.forma, recebido: cent(v.recebido) || 0, total: totalAtual() }, nomeComanda() + ', ' + rs(totalAtual()) + ' em ' + v.forma); if (t !== undefined) { atual = null; desenhar(); avisar('Pago!' + (t > 0 && t !== true ? ' Troco: ' + rs(t) : '')); } },
+    pagar: () => {
+      const id = atual, valor = cent(v.valor), a = { comanda: id, forma: v.forma, valor, recebido: cent(v.recebido) || 0, total: faltaAtual() };
+      if (v.forma === 'Fiado') a.cliente = { nome: v.cliente, fone: v.fone };
+      const t = agir('pagar', a, nomeComanda() + ', ' + rs(valor || 0) + ' em ' + v.forma);
+      if (t === undefined) return;
+      const resta = faltaAtual();
+      if (!resta) { atual = null; desenhar(); }
+      avisar((v.forma === 'Fiado' ? 'Anotado no fiado.' : 'Recebido!') + (t > 0 && t !== true ? ' Troco: ' + rs(t) + '.' : '') + (resta ? ' Ainda falta ' + rs(resta) + '.' : ''));
+    },
+    quitar: () => { if (agir('quitar', { nome: f.dataset.nome, valor: cent(v.valor), forma: v.forma }, f.dataset.nome)) avisar('Recebido de ' + f.dataset.nome + '.'); },
+    taxas: () => { if (agir('taxas', { Pix: cent(v.Pix), 'Débito': cent(v['Débito']), 'Crédito': cent(v['Crédito']) })) avisar('Taxas salvas.'); },
     comprar: () => agir('comprar', { nome: v.nome, kg: num(v.kg), valor: cent(v.valor), novoId: novoId() }, v.nome),
     montar: () => { const u = agir('montar', { carne: +v.carne, produto: +v.produto, kg: num(v.kg), qtd: num(v.qtd), extra: cent(v.extra) }, nomeProduto(+v.produto)); if (u !== undefined) avisar('Guardado. Cada espeto saiu por ' + rs(u) + '.'); },
     perda: () => agir('perder', { produto: +v.produto, qtd: num(v.qtd) }, nomeProduto(+v.produto)),
     produto: () => { const antes = editando; editando = null; const p = estado.produtos.find((x) => x.id === antes), dados = { nome: v.nome, categoria: v.categoria, preco: cent(v.preco), custo: cent(v.custo), minimo: num(v.minimo) };
       if (!agir('produto', p ? { ...dados, id: antes, ajuste: num(v.estoque) - p.estoque } : { ...dados, novoId: novoId(), estoque: num(v.estoque) }, v.nome)) editando = antes; },
   };
-  acoes[f.dataset.form]();
+  (f.dataset.nome ? acoes.quitar : acoes[f.dataset.form])();
 });
 
 carregar();

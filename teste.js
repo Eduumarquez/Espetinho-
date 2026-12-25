@@ -21,7 +21,7 @@ test('venda, troco, perdas e fechamento', () => {
   assert.equal(L.pagar(e, id, 'Dinheiro', 2000), 400);
   L.perder(e, p.id, 1);
   assert.equal(p.estoque, 37);
-  assert.deepEqual(L.resumo(e), { vendas: 1, vendido: 1600, custo: 960, perdas: 480, sobra: 160, porForma: { Dinheiro: 1600 } });
+  assert.deepEqual(L.resumo(e), { vendas: 1, vendido: 1600, custo: 960, perdas: 480, taxas: 0, sobra: 160, porForma: { Dinheiro: 1600 }, fiadoRecebido: 0, dinheiro: 1600 });
   L.fecharDia(e, 'hoje');
   assert.equal(e.vendas.length, 0);
   assert.equal(e.dias[0].sobra, 160);
@@ -90,4 +90,37 @@ test('dois aparelhos: mesma ordem dá o mesmo resultado e nada se perde', () => 
   assert.deepEqual(e.conflitos.map((c) => c.id), ['6', '8']);
   assert.equal(e.comandas.length, 1);
   assert.throws(() => L.executar(e, op('9', 'constructor', {}), true), /desconhecida/);
+});
+
+test('conta dividida, taxa da maquininha e fiado', () => {
+  const e = L.exemplo(), p = e.produtos[0], id = L.abrirComanda(e, 'Mesa 1');
+  L.salvarTaxas(e, { Pix: 0, 'Débito': 150, 'Crédito': 400 });
+  for (let i = 0; i < 4; i++) L.adicionar(e, id, p.id); // 32,00
+  L.pagar(e, id, 'Crédito', 0, 1000);
+  assert.equal(L.falta(e.comandas[0]), 2200);
+  assert.throws(() => L.cancelar(e, id), /já foi paga/);
+  L.remover(e, id, 0); L.remover(e, id, 0); // 16,00
+  assert.throws(() => L.remover(e, id, 0), /já foi paga/);
+  assert.throws(() => L.pagar(e, id, 'Pix', 0, 601), /menos que isso/);
+  assert.throws(() => L.pagar(e, id, 'Fiado', 0, 600, { nome: ' ' }), /nome/);
+  L.pagar(e, id, 'Fiado', 0, 600, { nome: 'João', fone: '(27) 99999-0000' }, 1);
+  assert.equal(e.comandas.length, 0);
+  assert.equal(e.fiados[0].fone, '27999990000');
+  let r = L.resumo(e);
+  assert.deepEqual([r.vendido, r.taxas, r.sobra], [1600, 40, 600]);
+  assert.throws(() => L.receberFiado(e, 'joão', 601, 'Pix', 2), /deve menos/);
+  L.receberFiado(e, 'joão', 600, 'Dinheiro', 2);
+  r = L.resumo(e);
+  assert.deepEqual([r.vendido, r.fiadoRecebido, r.dinheiro, L.saldo(e.fiados[0])], [1600, 600, 600, 0]);
+  L.fecharDia(e, 'hoje');
+  assert.equal(e.recebidos.length, 0);
+});
+
+test('registros feitos antes desta versão continuam valendo', () => {
+  const e = L.exemplo(); delete e.fiados; delete e.recebidos; delete e.taxas; L.validar(e);
+  e.vendas.push({ nome: 'x', itens: [], total: 500, custo: 100, forma: 'Pix' });
+  const id = L.abrirComanda(e, 'A'); L.adicionar(e, id, e.produtos[0].id);
+  const n = L.repetir(e, { id: 'v', tipo: 'pagar', em: 1, a: { comanda: id, forma: 'Cartão', recebido: 0, total: 800 } });
+  assert.equal(n.conflitos.length, 0);
+  assert.deepEqual(L.resumo(n).porForma, { Pix: 500, 'Cartão': 800 });
 });

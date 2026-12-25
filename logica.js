@@ -8,7 +8,7 @@
   const comanda = (e, id) => e.comandas.find((c) => c.id === id) || falha('Essa comanda já foi recebida ou cancelada.');
   const total = (c) => c.itens.reduce((s, i) => s + i.preco * i.qtd, 0);
 
-  const vazio = () => ({ versao: 1, produtos: [], carnes: [], comandas: [], vendas: [], perdas: [], dias: [], fila: [], conflitos: [], seq: 1 });
+  const vazio = () => ({ versao: 1, produtos: [], carnes: [], comandas: [], vendas: [], perdas: [], dias: [], fila: [], conflitos: [], fiados: [], recebidos: [], taxas: {}, seq: 1 });
 
   function exemplo() {
     const e = vazio();
@@ -88,6 +88,7 @@
 
   function remover(e, comandaId, indice) {
     const c = comanda(e, comandaId), i = c.itens[indice] || falha('Item não encontrado.');
+    if (falta(c) < i.preco) falha('Parte desta comanda já foi paga. Não dá para tirar este item.');
     i.qtd--; produto(e, i.produtoId).estoque++;
     if (!i.qtd) c.itens.splice(indice, 1);
     // A fila nunca pede mais do que a comanda ainda tem.
@@ -115,24 +116,66 @@
 
   function cancelar(e, comandaId) {
     const c = comanda(e, comandaId);
+    if (pago(c)) falha('Parte desta comanda já foi paga. Receba o restante para fechar.');
     c.itens.forEach((i) => { produto(e, i.produtoId).estoque += i.qtd; });
     e.comandas = e.comandas.filter((x) => x !== c);
     e.fila = e.fila.filter((f) => f.comandaId !== c.id);
   }
 
-  function pagar(e, comandaId, forma, recebido) {
-    const c = comanda(e, comandaId), valor = total(c);
-    if (!valor) falha('A comanda está vazia.');
-    if (!['Pix', 'Cartão', 'Dinheiro'].includes(forma)) falha('Escolha a forma de pagamento.');
+  const FORMAS = ['Pix', 'Dinheiro', 'Débito', 'Crédito'];
+  const pago = (c) => (c.pagos || []).reduce((s, p) => s + p.valor, 0);
+  const falta = (c) => total(c) - pago(c);
+  const taxaDe = (e, forma, valor) => Math.round((valor * (e.taxas[forma] || 0)) / 10000); // taxas em centésimos de %
+  const mesmoNome = (x, nome) => x.nome.toLowerCase() === nome.toLowerCase();
+  const saldo = (f) => f.lancamentos.reduce((s, l) => s + l.valor, 0);
+
+  // valor: quanto está sendo pago agora (vazio = tudo o que falta). A comanda fecha quando não falta nada.
+  function pagar(e, comandaId, forma, recebido, valor, cliente, em) {
+    const c = comanda(e, comandaId), resta = falta(c);
+    if (!total(c)) falha('A comanda está vazia.');
+    if (valor === undefined) valor = resta;
+    if (![...FORMAS, 'Cartão', 'Fiado'].includes(forma)) falha('Escolha a forma de pagamento.'); // 'Cartão' existe em registros antigos
+    if (!Number.isInteger(valor) || valor <= 0) falha('Diga quanto vai ser pago agora.');
+    if (valor > resta) falha('Falta pagar menos que isso nesta comanda.');
     let troco = 0;
     if (forma === 'Dinheiro') {
-      if (!(recebido >= valor)) falha('O valor recebido é menor que o total.');
+      if (!(recebido >= valor)) falha('O valor recebido é menor que o valor a pagar.');
       troco = recebido - valor;
     }
-    const custo = c.itens.reduce((s, i) => s + i.custo * i.qtd, 0);
-    e.vendas.push({ nome: c.nome, itens: c.itens, total: valor, custo, forma });
-    e.comandas = e.comandas.filter((x) => x !== c);
+    if (forma === 'Fiado') {
+      const nome = String((cliente && cliente.nome) || '').trim() || falha('Diga o nome de quem vai ficar devendo.');
+      const fone = String((cliente && cliente.fone) || '').replace(/\D/g, '');
+      let f = e.fiados.find((x) => mesmoNome(x, nome));
+      if (!f) e.fiados.push((f = { nome, fone: '', lancamentos: [] }));
+      if (fone) f.fone = fone;
+      f.lancamentos.push({ em, valor, oque: c.nome });
+    }
+    c.pagos = [...(c.pagos || []), { forma, valor, taxa: taxaDe(e, forma, valor) }];
+    if (falta(c) === 0) {
+      const custo = c.itens.reduce((s, i) => s + i.custo * i.qtd, 0);
+      e.vendas.push({ nome: c.nome, itens: c.itens, total: total(c), custo, pagos: c.pagos });
+      e.comandas = e.comandas.filter((x) => x !== c);
+    }
     return troco;
+  }
+
+  function receberFiado(e, nome, valor, forma, em) {
+    const f = e.fiados.find((x) => mesmoNome(x, String(nome))) || falha('Cliente não encontrado no fiado.');
+    if (!FORMAS.includes(forma)) falha('Escolha a forma de pagamento.');
+    positivo(valor, 'Valor recebido');
+    if (valor > saldo(f)) falha(f.nome + ' deve menos que isso.');
+    f.lancamentos.push({ em, valor: -valor, oque: forma });
+    if (saldo(f) === 0) f.lancamentos = []; // quitou: a próxima dívida começa do zero
+    e.recebidos.push({ nome: f.nome, valor, forma, taxa: taxaDe(e, forma, valor) });
+  }
+
+  function salvarTaxas(e, t) {
+    const novas = {};
+    ['Pix', 'Débito', 'Crédito'].forEach((k) => {
+      if (!Number.isInteger(t[k]) || t[k] < 0 || t[k] > 3000) falha('A taxa de ' + k + ' precisa ficar entre 0 e 30%.');
+      novas[k] = t[k];
+    });
+    e.taxas = novas;
   }
 
   function perder(e, produtoId, qtd, forca) {
@@ -145,17 +188,21 @@
 
   function resumo(e) {
     const soma = (lista, f) => lista.reduce((s, x) => s + f(x), 0);
+    const pagos = e.vendas.flatMap((v) => v.pagos || [{ forma: v.forma, valor: v.total, taxa: 0 }]); // sem "pagos": venda antiga
     const porForma = {};
-    e.vendas.forEach((v) => { porForma[v.forma] = (porForma[v.forma] || 0) + v.total; });
+    pagos.forEach((p) => { porForma[p.forma] = (porForma[p.forma] || 0) + p.valor; });
     const vendido = soma(e.vendas, (v) => v.total), custo = soma(e.vendas, (v) => v.custo), perdas = soma(e.perdas, (p) => p.custo);
-    return { vendas: e.vendas.length, vendido, custo, perdas, sobra: vendido - custo - perdas, porForma };
+    const taxas = soma(pagos, (p) => p.taxa) + soma(e.recebidos, (r) => r.taxa);
+    // Fiado recebido não soma no vendido: a venda já contou no dia em que foi feita.
+    return { vendas: e.vendas.length, vendido, custo, perdas, taxas, sobra: vendido - custo - perdas - taxas, porForma, fiadoRecebido: soma(e.recebidos, (r) => r.valor),
+      dinheiro: (porForma.Dinheiro || 0) + soma(e.recebidos.filter((r) => r.forma === 'Dinheiro'), (r) => r.valor) };
   }
 
   function fecharDia(e, data) {
     if (e.comandas.length) falha('Há comandas abertas. Receba ou cancele antes de fechar o dia.');
-    if (!e.vendas.length && !e.perdas.length) falha('Não há nada para fechar.');
-    e.dias.push({ data, ...resumo(e), detalhe: { vendas: e.vendas, perdas: e.perdas } });
-    e.vendas = []; e.perdas = []; e.fila = []; e.conflitos = [];
+    if (!e.vendas.length && !e.perdas.length && !e.recebidos.length) falha('Não há nada para fechar.');
+    e.dias.push({ data, ...resumo(e), detalhe: { vendas: e.vendas, perdas: e.perdas, recebidos: e.recebidos } });
+    e.vendas = []; e.perdas = []; e.recebidos = []; e.fila = []; e.conflitos = [];
   }
 
   function validar(e) {
@@ -163,6 +210,9 @@
     if (!e || e.versao !== 1 || !listas.every((k) => Array.isArray(e[k]))) falha('Arquivo de dados inválido.');
     if (!Array.isArray(e.fila)) e.fila = []; // dados salvos antes da churrasqueira
     if (!Array.isArray(e.conflitos)) e.conflitos = [];
+    if (!Array.isArray(e.fiados)) e.fiados = [];
+    if (!Array.isArray(e.recebidos)) e.recebidos = [];
+    if (!e.taxas) e.taxas = {};
     return e;
   }
 
@@ -184,17 +234,19 @@
       remover(e, a.comanda, n);
     },
     cancelar: (e, a) => cancelar(e, a.comanda),
-    pagar(e, a) {
-      if (total(comanda(e, a.comanda)) !== a.total) falha('O total da comanda mudou em outro aparelho. Confira e receba de novo.');
-      return pagar(e, a.comanda, a.forma, a.recebido);
+    pagar(e, a, em) {
+      if (falta(comanda(e, a.comanda)) !== a.total) falha('O total da comanda mudou em outro aparelho. Confira e receba de novo.');
+      return pagar(e, a.comanda, a.forma, a.recebido, a.valor, a.cliente, em);
     },
+    quitar: (e, a, em) => receberFiado(e, a.nome, a.valor, a.forma, em),
+    taxas: (e, a) => salvarTaxas(e, a),
     pronto: (e, a) => pronto(e, a.comanda),
     perder: (e, a, em, forca) => perder(e, a.produto, a.qtd, forca),
     fechar: (e, a) => fecharDia(e, a.data),
     zerar: (e) => { Object.assign(e, vazio()); },
     restaurar: (e, a) => { Object.assign(e, validar(JSON.parse(JSON.stringify(a.dados)))); },
   };
-  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir comanda', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar comanda', pagar: 'Pagamento', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia' };
+  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir comanda', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar comanda', pagar: 'Pagamento', quitar: 'Recebimento de fiado', taxas: 'Taxas', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia' };
 
   const executar = (e, op, forca) => (Object.hasOwn(OPS, op.tipo) ? OPS[op.tipo](e, op.a || {}, op.em, forca) : falha('Ação desconhecida.'));
 
@@ -208,7 +260,7 @@
     }
   }
 
-  const api = { OPS, executar, repetir, vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
+  const api = { FORMAS, falta, pago, saldo, receberFiado, salvarTaxas, OPS, executar, repetir, vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
   if (typeof module !== 'undefined') module.exports = api;
   else raiz.L = api;
 })(this);
