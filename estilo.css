@@ -13,6 +13,7 @@ form { display: grid; gap: 8px; } label { display: grid; gap: 2px; font-size: 14
 .baixo { color: #b00020; font-weight: 600; }
 .total { font-size: 26px; font-weight: 700; }
 nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: #fff; border-top: 1px solid #ddd; padding: 6px; gap: 6px; }
-nav button { flex: 1; font-size: 14px; padding: 4px; }
+nav button { flex: 1 1 auto; font-size: 13px; padding: 4px; }
+.espera { font-size: 20px; margin: 6px 0; }
 nav button[aria-current] { background: #222; color: #fff; }
 #aviso { position: fixed; top: 8px; left: 8px; right: 8px; max-width: 620px; margin: auto; padding: 12px; border-radius: 10px; background: #222; color: #fff; z-index: 2; }

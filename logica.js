@@ -8,7 +8,7 @@
   const comanda = (e, id) => e.comandas.find((c) => c.id === id) || falha('Comanda não encontrada.');
   const total = (c) => c.itens.reduce((s, i) => s + i.preco * i.qtd, 0);
 
-  const vazio = () => ({ versao: 1, produtos: [], carnes: [], comandas: [], vendas: [], perdas: [], dias: [], seq: 1 });
+  const vazio = () => ({ versao: 1, produtos: [], carnes: [], comandas: [], vendas: [], perdas: [], dias: [], fila: [], seq: 1 });
 
   function exemplo() {
     const e = vazio();
@@ -32,6 +32,12 @@
     const dados = { nome, categoria: d.categoria, preco: d.preco, custo: d.custo, estoque: d.estoque, minimo: d.minimo };
     if (d.id) Object.assign(produto(e, d.id), dados);
     else e.produtos.push({ id: e.seq++, ...dados });
+  }
+
+  function excluirProduto(e, id) {
+    const p = produto(e, id);
+    if (e.comandas.some((c) => c.itens.some((i) => i.produtoId === id))) falha(p.nome + ' está numa comanda aberta. Receba ou cancele antes.');
+    e.produtos = e.produtos.filter((x) => x !== p);
   }
 
   function comprarCarne(e, nome, kg, valorPago) {
@@ -64,24 +70,50 @@
   }
 
   // O estoque é reservado quando o item entra na comanda.
-  function adicionar(e, comandaId, produtoId) {
+  function adicionar(e, comandaId, produtoId, agora = Date.now()) {
     const c = comanda(e, comandaId), p = produto(e, produtoId);
     if (p.estoque < 1) falha(p.nome + ' acabou.');
     let i = c.itens.find((x) => x.produtoId === p.id && x.preco === p.preco && x.custo === p.custo);
     if (!i) c.itens.push((i = { produtoId: p.id, nome: p.nome, preco: p.preco, custo: p.custo, qtd: 0 }));
     i.qtd++; p.estoque--;
+    if (p.categoria === 'Bebidas') return; // bebida não passa pela churrasqueira
+    const f = e.fila.find((x) => x.comandaId === c.id && x.produtoId === p.id);
+    if (f) f.qtd++;
+    else e.fila.push({ comandaId: c.id, comanda: c.nome, produtoId: p.id, nome: p.nome, qtd: 1, desde: agora });
   }
 
   function remover(e, comandaId, indice) {
     const c = comanda(e, comandaId), i = c.itens[indice] || falha('Item não encontrado.');
     i.qtd--; produto(e, i.produtoId).estoque++;
     if (!i.qtd) c.itens.splice(indice, 1);
+    // A fila nunca pede mais do que a comanda ainda tem.
+    const resta = c.itens.reduce((s, x) => s + (x.produtoId === i.produtoId ? x.qtd : 0), 0);
+    const f = e.fila.find((x) => x.comandaId === c.id && x.produtoId === i.produtoId);
+    if (f && f.qtd > resta) f.qtd = resta;
+    e.fila = e.fila.filter((x) => x.qtd > 0);
+  }
+
+  // A fila é separada da comanda: quem paga antes continua esperando o espeto.
+  function pedidosNaFila(e) {
+    const pedidos = [];
+    e.fila.forEach((f) => {
+      let p = pedidos.find((x) => x.comandaId === f.comandaId);
+      if (!p) pedidos.push((p = { comandaId: f.comandaId, comanda: f.comanda, desde: f.desde, itens: [] }));
+      p.itens.push(f);
+    });
+    return pedidos.sort((a, b) => a.desde - b.desde);
+  }
+
+  function pronto(e, comandaId) {
+    if (!e.fila.some((f) => f.comandaId === comandaId)) falha('Esse pedido já saiu da fila.');
+    e.fila = e.fila.filter((f) => f.comandaId !== comandaId);
   }
 
   function cancelar(e, comandaId) {
     const c = comanda(e, comandaId);
     c.itens.forEach((i) => { produto(e, i.produtoId).estoque += i.qtd; });
     e.comandas = e.comandas.filter((x) => x !== c);
+    e.fila = e.fila.filter((f) => f.comandaId !== c.id);
   }
 
   function pagar(e, comandaId, forma, recebido) {
@@ -119,16 +151,17 @@
     if (e.comandas.length) falha('Há comandas abertas. Receba ou cancele antes de fechar o dia.');
     if (!e.vendas.length && !e.perdas.length) falha('Não há nada para fechar.');
     e.dias.push({ data, ...resumo(e), detalhe: { vendas: e.vendas, perdas: e.perdas } });
-    e.vendas = []; e.perdas = [];
+    e.vendas = []; e.perdas = []; e.fila = [];
   }
 
   function validar(e) {
     const listas = ['produtos', 'carnes', 'comandas', 'vendas', 'perdas', 'dias'];
     if (!e || e.versao !== 1 || !listas.every((k) => Array.isArray(e[k]))) falha('Arquivo de dados inválido.');
+    if (!Array.isArray(e.fila)) e.fila = []; // dados salvos antes da churrasqueira
     return e;
   }
 
-  const api = { vazio, exemplo, salvarProduto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
+  const api = { vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
   if (typeof module !== 'undefined') module.exports = api;
   else raiz.L = api;
 })(this);

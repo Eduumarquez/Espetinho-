@@ -63,6 +63,14 @@ const telas = {
         <button class="principal">Receber</button></form>
       <button data-cancelar>Cancelar comanda</button>`;
   },
+  brasa() {
+    const pedidos = L.pedidosNaFila(estado), somas = {};
+    estado.fila.forEach((f) => { somas[f.nome] = (somas[f.nome] || 0) + f.qtd; });
+    return `<h1>Churrasqueira</h1>
+      ${pedidos.length ? `<div class="cartao"><b>Para assar agora</b>${Object.entries(somas).map(([n, q]) => `<div class="linha"><span>${esc(n)}</span><b class="total">${q}</b></div>`).join('')}</div><h2>Pedidos, do mais antigo ao mais novo</h2>` : '<p>Nenhum pedido esperando.</p>'}
+      ${pedidos.map((p) => { const min = Math.max(0, Math.floor((Date.now() - p.desde) / 60000)); return `<div class="cartao"><div class="linha"><b>${esc(p.comanda)}</b><span class="${min >= 15 ? 'baixo' : ''}">${min ? 'há ' + min + ' min' : 'agora'}</span></div>
+        ${p.itens.map((i) => `<div class="espera">${i.qtd}x ${esc(i.nome)}</div>`).join('')}<button class="principal" data-pronto="${p.comandaId}">Pronto</button></div>`; }).join('')}`;
+  },
   estoque() {
     const baixos = estado.produtos.filter((p) => p.estoque <= p.minimo);
     return `<h1>Estoque</h1>
@@ -90,7 +98,7 @@ const telas = {
         <label>Categoria<select name="categoria">${['Espetos', 'Bebidas', 'Porções'].map((c) => `<option ${c === p.categoria ? 'selected' : ''}>${c}</option>`).join('')}</select></label>
         ${campo('Preço de venda (R$)', 'preco', p.id ? dec(p.preco) : '')}${campo('Custo (R$)', 'custo', p.id ? dec(p.custo) : '')}
         ${campo('Quantidade no estoque', 'estoque', p.estoque, 'numeric')}${campo('Avisar quando chegar em', 'minimo', p.minimo, 'numeric')}
-        <button class="principal">Salvar</button>${p.id ? '<button type="button" data-novo>Cancelar edição</button>' : ''}</form>`;
+        <button class="principal">Salvar</button>${p.id ? '<button type="button" data-novo>Cancelar edição</button><button type="button" data-excluir>Excluir produto</button>' : ''}</form>`;
   },
   dia() {
     const r = L.resumo(estado);
@@ -111,6 +119,8 @@ const telas = {
 function desenhar() {
   $('#tela').innerHTML = telas[aba]();
   document.querySelectorAll('nav button').forEach((b) => b.toggleAttribute('aria-current', b.dataset.aba === aba));
+  const n = L.pedidosNaFila(estado).length;
+  $('nav [data-aba=brasa]').textContent = 'Churrasqueira' + (n ? ' (' + n + ')' : '');
 }
 
 document.addEventListener('click', (ev) => {
@@ -123,8 +133,13 @@ document.addEventListener('click', (ev) => {
   else if (d.tirar) mudar((e) => L.remover(e, atual, +d.tirar));
   else if ('cancelar' in d && confirm('Cancelar esta comanda? Os itens voltam ao estoque.')) mudar((e) => L.cancelar(e, atual));
   else if (d.editar) { editando = +d.editar; desenhar(); $('[data-form=produto]').scrollIntoView(); }
+  else if (d.pronto) mudar((e) => L.pronto(e, +d.pronto));
+  else if ('excluir' in d && confirm('Excluir este produto? As vendas já feitas continuam registradas.')) {
+    const id = editando; editando = null;
+    if (!mudar((e) => L.excluirProduto(e, id))) editando = id;
+  }
   else if ('novo' in d) { editando = null; desenhar(); }
-  else if ('fechar' in d && confirm('Fechar o dia?')) mudar((e) => L.fecharDia(e, new Date().toLocaleDateString('pt-BR')));
+  else if ('fechar' in d && confirm(estado.fila.length ? 'Ainda há pedidos na churrasqueira. Fechar o dia limpa essa fila. Fechar mesmo assim?' : 'Fechar o dia?')) mudar((e) => L.fecharDia(e, new Date().toLocaleDateString('pt-BR')));
   else if ('baixar' in d) {
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([localStorage.getItem(CHAVE) || JSON.stringify(estado)], { type: 'application/json' }));
@@ -159,3 +174,4 @@ document.addEventListener('submit', (ev) => {
 
 carregar();
 desenhar();
+setInterval(() => { if (aba === 'brasa') desenhar(); }, 30000); // atualiza os minutos de espera

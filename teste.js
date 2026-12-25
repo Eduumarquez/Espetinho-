@@ -39,3 +39,33 @@ test('estoque esgotado, cancelamento e entradas inválidas', () => {
   assert.throws(() => L.perder(e, p.id, 1.5));
   assert.throws(() => L.validar({}));
 });
+
+test('churrasqueira: fila, pagamento antecipado, retirada e dados antigos', () => {
+  const e = L.exemplo(), [carne, frango, , refri] = e.produtos;
+  const a = L.abrirComanda(e, 'Mesa 1'), b = L.abrirComanda(e, 'Mesa 2');
+  L.adicionar(e, a, carne.id, 1); L.adicionar(e, a, carne.id, 2); L.adicionar(e, a, refri.id, 2);
+  L.adicionar(e, b, frango.id, 3);
+  assert.deepEqual(L.pedidosNaFila(e).map((p) => [p.comanda, p.itens.length, p.itens[0].qtd]), [['Mesa 1', 1, 2], ['Mesa 2', 1, 1]]);
+  L.remover(e, a, 0);
+  assert.equal(e.fila[0].qtd, 1);
+  L.pagar(e, a, 'Pix');
+  assert.equal(L.pedidosNaFila(e).length, 2);
+  L.cancelar(e, b);
+  assert.equal(L.pedidosNaFila(e).length, 1);
+  L.pronto(e, a);
+  assert.throws(() => L.pronto(e, a), /já saiu/);
+  e.fila.push({ comandaId: 99, qtd: 1 });
+  L.fecharDia(e, 'hoje');
+  assert.equal(e.fila.length, 0);
+  const antigo = L.exemplo(); delete antigo.fila;
+  assert.deepEqual(L.validar(antigo).fila, []);
+});
+
+test('excluir produto só fora de comanda aberta', () => {
+  const e = L.exemplo(), p = e.produtos[0], id = L.abrirComanda(e);
+  L.adicionar(e, id, p.id);
+  assert.throws(() => L.excluirProduto(e, p.id), /comanda aberta/);
+  L.cancelar(e, id);
+  L.excluirProduto(e, p.id);
+  assert.equal(e.produtos.length, 5);
+});
