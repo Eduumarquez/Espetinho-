@@ -12,7 +12,34 @@ let estado, aba = 'vender', atual = null, bloqueado = false;
 // Aberto pelo servidor: vários aparelhos. Aberto direto do arquivo: só este aparelho.
 const EM_REDE = location.protocol.startsWith('http');
 const CHAVE_REDE = 'espetinho-rede-v1';
-let base, desde = 0, loja = null, pend = [], acesso = '', conectado = null, enderecos = [], sincronizando = false;
+let base, desde = 0, loja = null, pend = [], acesso = '', conectado = null, enderecos = [], sincronizando = false, jaSincronizou = false;
+
+// Cada aparelho pode ter uma função: tudo, só comandas ou só churrasqueira.
+const FUNCOES = {
+  tudo: ['Tudo', 'Pedidos, churrasqueira, fiado e gestão. Para o dono ou quem trabalha sozinho.'],
+  comanda: ['Comanda', 'Abre pedidos e recebe. Avisa quando o espeto fica pronto.'],
+  brasa: ['Churrasqueira', 'Só a fila do que assar. Toca um som quando chega pedido.'],
+};
+let funcao = 'tudo';
+try { funcao = localStorage.getItem('espetinho-funcao') || 'tudo'; } catch { /* sem armazenamento: usa tudo */ }
+if (!FUNCOES[funcao]) funcao = 'tudo';
+function usarFuncao(f) { funcao = f; try { localStorage.setItem('espetinho-funcao', f); } catch { /* vale até fechar a página */ } }
+
+// Som: o navegador só deixa tocar depois de um toque na tela.
+let som = null;
+const somLigado = () => !!som && som.state === 'running';
+async function ligarSom() {
+  try { som ||= new (window.AudioContext || window.webkitAudioContext)(); if (som.state !== 'running') await som.resume(); } catch { /* aparelho sem som */ }
+}
+function tocar(notas) {
+  if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+  if (!somLigado()) return;
+  notas.forEach((hz, n) => {
+    const o = som.createOscillator(), g = som.createGain(), t = som.currentTime + n * 0.22;
+    o.type = 'square'; o.frequency.value = hz; g.gain.setValueAtTime(0.25, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.2);
+    o.connect(g).connect(som.destination); o.start(t); o.stop(t + 0.2);
+  });
+}
 
 const copiar = (x) => JSON.parse(JSON.stringify(x));
 const novoId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
@@ -21,7 +48,8 @@ const gravar = (b = base, p = pend) => localStorage.setItem(EM_REDE ? CHAVE_REDE
 
 function carregar() {
   if (EM_REDE) {
-    const h = location.hash.slice(1).trim().toUpperCase();
+    const [h, f] = location.hash.slice(1).trim().toUpperCase().split('-');
+    if (f && FUNCOES[f.toLowerCase()]) { usarFuncao(f.toLowerCase()); history.replaceState(null, '', '#' + h); } // o QR code já traz a função
     try { if (h) localStorage.setItem('espetinho-acesso', h); acesso = h || localStorage.getItem('espetinho-acesso') || ''; } catch { acesso = h; }
   }
   try {
@@ -70,18 +98,32 @@ async function sincronizar() {
     const d = await r.json(), feitas = new Set(d.ops.map((o) => o.id));
     enderecos = d.enderecos;
     if (d.ops.length || d.loja !== loja || d.desde !== desde) {
-      const antes = estado.conflitos.length;
+      const antes = estado.conflitos.length, meus = new Set(pend.map((o) => o.id)), filaAntes = estado.fila;
+      const novidades = d.loja === loja && d.desde === desde && jaSincronizou ? d.ops.filter((o) => !meus.has(o.id)) : []; // ao abrir a página, nada é novidade
       let b = d.loja === loja && d.desde === desde ? base : L.exemplo(); // outro servidor: refaz desde o início
       d.ops.forEach((op) => { b = L.repetir(b, op); });
       base = b; loja = d.loja; desde = d.desde + d.ops.length;
       pend = pend.filter((o) => !feitas.has(o.id));
-      refazer(); gravar(); redesenhar();
+      refazer(); gravar(); redesenhar(); contarNovidades(novidades, filaAntes);
       if (estado.conflitos.length > antes) avisar('Uma ação não pôde ser feita porque outro aparelho mudou antes. Veja em Gestão, Fechar o dia.');
     }
+    jaSincronizou = true;
     mostrarConexao(true);
   } catch (erro) { mostrarConexao(false); }
   finally { sincronizando = false; }
   if (conectado === true && pend.length && enviados !== pend.length) sincronizar();
+}
+
+// Pedido novo avisa a churrasqueira; espeto pronto avisa quem está com a comanda.
+function contarNovidades(ops, filaAntes) {
+  const nomes = (lista) => [...new Set(lista.filter(Boolean))].join(', ');
+  if (funcao === 'brasa') {
+    const n = nomes(ops.filter((o) => o.tipo === 'adicionar').map((o) => (estado.fila.find((f) => f.comandaId === o.a.comanda && f.produtoId === o.a.produto) || {}).comanda));
+    if (n) { avisar('Pedido novo: ' + n + '.'); tocar([660, 880, 660, 880]); }
+  } else {
+    const n = nomes(ops.filter((o) => o.tipo === 'pronto').map((o) => (filaAntes.find((f) => f.comandaId === o.a.comanda) || {}).comanda));
+    if (n) { avisar('Pronto para entregar: ' + n + '.'); tocar([880, 1175]); }
+  }
 }
 
 function mostrarConexao(c) {
@@ -124,7 +166,7 @@ const formas = (lista) => `<fieldset><legend>Como vai pagar</legend><div class="
 const espeto = '<svg viewBox="0 0 11 36" aria-hidden="true"><path d="M5.5 0v36" stroke="#c4cecb" stroke-width="1.5"/><g fill="#ff7a4d"><rect x="1" y="4" width="9" height="7" rx="2"/><rect x="1" y="12.500" width="9" height="7" rx="2"/><rect x="1" y="21" width="9" height="7" rx="2"/></g></svg>';
 
 const LARGO = matchMedia('(min-width: 900px)');
-let verPagas = false;
+let verPagas = false, conectarComo = 'comanda';
 let folha = null; // o que está aberto na folha que sobe do rodapé
 let divisao = { comanda: null, n: 1 };
 const pessoas = () => (divisao.comanda === atual ? divisao.n : 1);
@@ -185,9 +227,11 @@ const telas = {
   brasa() {
     const pedidos = L.pedidosNaFila(estado), somas = {};
     estado.fila.forEach((f) => { (somas[f.nome] ||= { qtd: 0, id: f.produtoId }).qtd += f.qtd; });
-    if (!pedidos.length) return '<div class="topo"><h1>Churrasqueira</h1></div><div class="vazio"><h3>Nada para assar</h3><p>Os pedidos aparecem aqui assim que entram no pedido.</p></div>';
+    const trocar = funcao === 'brasa' ? '<button data-folha="funcao" aria-label="Trocar a função deste aparelho">Trocar</button>' : '';
+    const semSom = funcao === 'brasa' && !somLigado() ? '<button class="grande chamar" data-som>Toque aqui para ligar o som</button>' : '';
+    if (!pedidos.length) return `<div class="topo"><h1>Churrasqueira</h1>${trocar}</div>${semSom}<div class="vazio"><h3>Nada para assar</h3><p>Os pedidos aparecem aqui assim que são lançados.</p></div>`;
     const ehEspeto = (id) => (estado.produtos.find((p) => p.id === id) || {}).categoria === 'Espetos';
-    return `<div class="topo"><h1>Para assar agora</h1></div>
+    return `<div class="topo"><h1>Para assar agora</h1>${trocar}</div>${semSom}
       <div class="assar">${Object.entries(somas).map(([n, s]) => `<div class="${ehEspeto(s.id) ? '' : 'so'}"><span class="qtd">${s.qtd}</span><span class="nome">${esc(n)}</span>${ehEspeto(s.id) ? `<span class="espetos">${espeto.repeat(Math.min(s.qtd, 20))}</span>` : ''}</div>`).join('')}</div>
       <h2>${plural(pedidos.length, 'pedido', 'pedidos')} na fila</h2>
       <div class="pedidos">${pedidos.map((p) => { const min = Math.max(0, Math.floor((Date.now() - p.desde) / 60000));
@@ -201,6 +245,7 @@ const telas = {
       ${item('estoque', 'Estoque', a ? `<span class="baixo">${plural(a, 'produto acabando', 'produtos acabando')}</span>` : 'Tudo em ordem')}
       ${item('precos', 'Preços e taxas', plural(estado.produtos.length, 'produto', 'produtos'))}
       ${EM_REDE ? item('conectar', 'Conectar celular', conectado === true ? 'Este aparelho está sincronizado' : 'Este aparelho está sem conexão') : ''}
+      <button data-folha="funcao"><span class="linha"><span><b>Função deste aparelho</b><small>Comanda, churrasqueira ou tudo</small></span><span class="valor">${FUNCOES[funcao][0]}</span></span></button>
       ${item('copia', 'Cópia dos dados', 'Guardar ou restaurar')}</div></div>`;
   },
   estoque() {
@@ -228,7 +273,7 @@ const telas = {
   conectar() {
     const qr = (u) => { const q = qrcode(0, 'M'); q.addData(u); q.make(); return q.createSvgTag({ scalable: true, margin: 2 }); };
     return `<div class="estreita">${voltarGestao('Conectar celular')}
-      ${conectado === true ? enderecos.map((u) => `<div class="qr">${qr(u)}<b class="link" style="color:#12211b">${esc(u)}</b></div>`).join('') || '<div class="vazio">O computador está sem Wi-Fi.</div>' : '<div class="vazio">Sem conexão com o computador da loja.</div>'}
+      ${conectado === true ? `<p>O que esse celular vai fazer?</p><div class="troca tres" role="group" aria-label="Função do celular">${['comanda', 'brasa', 'tudo'].map((k) => `<button data-como="${k}" aria-pressed="${k === conectarComo}">${FUNCOES[k][0]}</button>`).join('')}</div><p class="apoio">${FUNCOES[conectarComo][1]}</p>` + enderecos.map((e) => e + '-' + conectarComo.toUpperCase()).map((u) => `<div class="qr">${qr(u)}<b class="link" style="color:#12211b">${esc(u)}</b></div>`).join('') || '<div class="vazio">O computador está sem Wi-Fi.</div>' : '<div class="vazio">Sem conexão com o computador da loja.</div>'}
       <p>Coloque o celular no mesmo Wi-Fi e aponte a câmera para o código.</p><p class="apoio">Mostre só para a equipe: quem tem este código pode ver e mudar tudo.</p></div>`;
   },
   copia() {
@@ -254,6 +299,7 @@ const folhas = {
       <h3 style="margin:22px 0 10px">Receber</h3><form data-form="quitar" data-nome="${esc(f.nome)}">${formas(L.FORMAS)}${campo('Quanto pagou (R$)', 'valor', dec(L.saldo(f)))}<button class="principal grande">Receber</button></form>
       <h3 style="margin:22px 0 4px">Histórico</h3><div class="itens">${f.lancamentos.map((l) => `<div><span>${l.valor < 0 ? 'Pagou em ' : ''}${esc(l.oque)}<br><small>${new Date(l.em).toLocaleDateString('pt-BR')}</small></span><span></span><b>${rs(l.valor)}</b></div>`).join('')}</div>`];
   },
+  funcao: () => ['Função deste aparelho', `<div class="lista">${Object.entries(FUNCOES).map(([k, [nome, sub]]) => `<button data-funcao="${k}" aria-pressed="${k === funcao}"><span class="linha"><span><b>${nome}</b><small>${sub}</small></span><span class="valor">${k === funcao ? 'Em uso' : ''}</span></span></button>`).join('')}</div>`],
   venda({ id }) {
     const v = estado.vendas[id - 1]; if (!v) return null;
     return [esc(v.nome), `<div class="itens">${v.itens.map((i) => `<div><span>${i.qtd} ${esc(i.nome)}</span><span></span><b>${rs(i.preco * i.qtd)}</b></div>`).join('')}</div>
@@ -299,10 +345,14 @@ function ajustarPagamento() {
 
 function desenhar() {
   const focoBotao = document.activeElement && document.activeElement.tagName === 'BUTTON' ? JSON.stringify(document.activeElement.dataset) : null;
+  const podem = { tudo: null, comanda: ['vender', 'fiado'], brasa: ['brasa'] }[funcao];
+  if (podem && !podem.includes(aba)) aba = podem[0];
+  document.querySelectorAll('nav button').forEach((b) => { b.hidden = b.dataset.folha ? funcao !== 'comanda' : !!podem && !podem.includes(b.dataset.aba); });
+  document.body.classList.toggle('sem-nav', funcao === 'brasa');
   $('#tela').innerHTML = telas[aba]();
   const c = aba === 'vender' && comandaAtual(), gestao = ['gestao', 'estoque', 'precos', 'dia', 'conectar', 'copia'].includes(aba);
   const qtd = c ? c.itens.reduce((s, i) => s + i.qtd, 0) : 0, barra = !!c && !LARGO.matches;
-  $('#barra').hidden = !barra; $('nav').hidden = barra;
+  $('#barra').hidden = !barra; $('nav').hidden = barra || funcao === 'brasa';
   if (barra) $('#barra').innerHTML = qtd ? `<div class="acoes"><button class="grande" data-depois>Pagar depois</button><button class="principal grande" data-folha="conta"><span>Receber ${rs(L.falta(c))}</span><small>Ver conta, ${plural(qtd, 'item', 'itens')}</small></button></div>` : '<p class="apoio" style="text-align:center">Toque nos produtos para montar o pedido.</p>';
   document.body.classList.toggle('noite', aba === 'brasa');
 
@@ -329,9 +379,13 @@ function abrirComanda(nome) {
 
 document.addEventListener('click', (ev) => {
   if (ev.target.id === 'folha') return fecharFolha(); // toque fora da folha
+  if (funcao !== 'tudo' && !somLigado()) ligarSom();
   const b = ev.target.closest('button'); if (!b) return;
   const d = b.dataset;
   if (d.aba) irPara(d.aba);
+  else if (d.funcao) { usarFuncao(d.funcao); atual = null; irPara(d.funcao === 'brasa' ? 'brasa' : d.funcao === 'comanda' ? 'vender' : 'gestao'); ligarSom().then(redesenhar); avisar('Este aparelho agora é: ' + FUNCOES[d.funcao][0] + '.'); }
+  else if ('som' in d) ligarSom().then(() => { redesenhar(); if (somLigado()) { tocar([660, 880]); avisar('Som ligado.'); } else avisar('Este navegador não deixou ligar o som.'); });
+  else if (d.como) { conectarComo = d.como; desenhar(); }
   else if ('fecharFolha' in d) fecharFolha();
   else if ('confirmar' in d) { const { acao } = folha; folha = null; desenhar(); acao(); }
   else if ('desfazer' in d) { $('#aviso').hidden = true; if (avisar.desfazer) avisar.desfazer(); }
