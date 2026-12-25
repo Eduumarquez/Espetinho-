@@ -9,13 +9,30 @@ const dec = (c) => (c / 100).toFixed(2).replace('.', ',');
 
 let estado, aba = 'vender', atual = null, editando = null, bloqueado = false;
 
+// Aberto pelo servidor: vários aparelhos. Aberto direto do arquivo: só este aparelho.
+const EM_REDE = location.protocol.startsWith('http');
+const CHAVE_REDE = 'espetinho-rede-v1';
+let base, desde = 0, loja = null, pend = [], acesso = '', conectado = null, enderecos = [], sincronizando = false;
+
+const copiar = (x) => JSON.parse(JSON.stringify(x));
+const novoId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
+const refazer = () => { estado = pend.reduce((e, op) => L.repetir(e, op), copiar(base)); };
+const gravar = (b = base, p = pend) => localStorage.setItem(EM_REDE ? CHAVE_REDE : CHAVE, JSON.stringify(EM_REDE ? { base: b, desde, loja, pend: p } : b));
+
 function carregar() {
+  if (EM_REDE) {
+    const h = location.hash.slice(1).trim().toUpperCase();
+    try { if (h) localStorage.setItem('espetinho-acesso', h); acesso = h || localStorage.getItem('espetinho-acesso') || ''; } catch { acesso = h; }
+  }
   try {
-    const salvo = localStorage.getItem(CHAVE);
-    estado = salvo ? L.validar(JSON.parse(salvo)) : L.exemplo();
+    const salvo = localStorage.getItem(EM_REDE ? CHAVE_REDE : CHAVE);
+    if (!salvo) base = L.exemplo();
+    else if (EM_REDE) { const s = JSON.parse(salvo); base = L.validar(s.base); desde = s.desde; loja = s.loja; pend = s.pend; }
+    else base = L.validar(JSON.parse(salvo));
+    refazer();
   } catch (erro) {
     bloqueado = true; // não sobrescreve dados que não conseguimos ler
-    estado = L.vazio();
+    base = L.vazio(); pend = []; estado = copiar(base);
     avisar('Não consegui ler os dados salvos. Nada será gravado até você restaurar uma cópia ou começar do zero.');
   }
 }
@@ -25,18 +42,66 @@ function avisar(msg) {
   clearTimeout(avisar.t); avisar.t = setTimeout(() => (a.hidden = true), 5000);
 }
 
-// Aplica a mudança numa cópia: se der erro, nada muda.
-function mudar(fn) {
+// Faz uma ação. Se der erro, nada muda. Em rede, ela fica guardada até o servidor confirmar.
+function agir(tipo, a = {}, rotulo = '') {
   if (bloqueado) return avisar('Os dados salvos estão com problema. Vá em "Fechar o dia" e restaure uma cópia.');
   try {
-    const copia = JSON.parse(JSON.stringify(estado));
-    const r = fn(copia);
-    localStorage.setItem(CHAVE, JSON.stringify(copia));
-    estado = copia; desenhar();
+    const op = { id: novoId() + '-' + Math.random().toString(36).slice(2, 10), tipo, a, em: Date.now(), rotulo };
+    const teste = copiar(estado), r = L.executar(teste, op, false);
+    if (EM_REDE) { gravar(base, [...pend, op]); pend.push(op); refazer(); }
+    else { gravar(teste); base = teste; estado = teste; }
+    desenhar(); sincronizar();
     return r === undefined ? true : r;
   } catch (erro) {
     avisar(erro.name === 'QuotaExceededError' ? 'Sem espaço no aparelho. Nada foi salvo.' : erro.message);
   }
+}
+
+async function sincronizar() {
+  if (!EM_REDE || bloqueado || sincronizando) return;
+  sincronizando = true;
+  const enviados = pend.length;
+  try {
+    const r = await fetch('/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Chave': acesso }, body: JSON.stringify({ loja, desde, ops: pend }), signal: AbortSignal.timeout(8000) });
+    if (r.status === 403) { mostrarConexao('chave'); return; }
+    if (!r.ok) throw new Error('servidor');
+    const d = await r.json(), feitas = new Set(d.ops.map((o) => o.id));
+    enderecos = d.enderecos;
+    if (d.ops.length || d.loja !== loja || d.desde !== desde) {
+      const antes = estado.conflitos.length;
+      let b = d.loja === loja && d.desde === desde ? base : L.exemplo(); // outro servidor: refaz desde o início
+      d.ops.forEach((op) => { b = L.repetir(b, op); });
+      base = b; loja = d.loja; desde = d.desde + d.ops.length;
+      pend = pend.filter((o) => !feitas.has(o.id));
+      refazer(); gravar(); redesenhar();
+      if (estado.conflitos.length > antes) avisar('Uma ação não pôde ser feita porque outro aparelho mudou antes. Veja em "Fechar o dia".');
+    }
+    mostrarConexao(true);
+  } catch (erro) { mostrarConexao(false); }
+  finally { sincronizando = false; }
+  if (conectado === true && pend.length && enviados !== pend.length) sincronizar();
+}
+
+function mostrarConexao(c) {
+  conectado = c;
+  const s = $('#conexao'); s.hidden = !EM_REDE;
+  s.className = c === true ? 'ok' : 'fora';
+  s.textContent = c === 'chave' ? 'Código de acesso inválido. Abra pelo link do computador.' : c === true ? 'Conectado, tudo sincronizado' : 'Sem conexão. ' + (pend.length ? pend.length + (pend.length > 1 ? ' ações guardadas' : ' ação guardada') + ' neste aparelho.' : 'Pode continuar vendendo.');
+}
+
+// Redesenha por causa de outro aparelho sem apagar o que a pessoa está digitando.
+function redesenhar() {
+  const chaveDe = (el) => el.form && el.name ? el.form.dataset.form + '/' + el.name : null;
+  const campos = () => [...document.querySelectorAll('#tela form [name]')];
+  const mexidos = campos().filter((el) => (el.tagName === 'SELECT' ? el.dataset.mexido : el.value !== el.defaultValue)).map((el) => [chaveDe(el), el.value]);
+  const foco = document.activeElement && chaveDe(document.activeElement), pos = foco && document.activeElement.selectionStart, y = scrollY;
+  desenhar();
+  campos().forEach((el) => {
+    const m = mexidos.find(([k]) => k === chaveDe(el));
+    if (m) { el.value = m[1]; el.dataset.mexido = '1'; }
+    if (foco && chaveDe(el) === foco) { el.focus({ preventScroll: true }); if (pos != null) el.setSelectionRange(pos, pos); }
+  });
+  scrollTo(0, y);
 }
 
 const campo = (rotulo, nome, valor = '', modo = 'decimal') =>
@@ -53,7 +118,7 @@ const telas = {
     const cats = [...new Set(estado.produtos.map((p) => p.categoria))];
     return `<div class="linha"><h1>${esc(c.nome)}</h1><button data-voltar>Voltar</button></div>
       ${cats.map((cat) => `<h2>${esc(cat)}</h2><div class="grade">${estado.produtos.filter((p) => p.categoria === cat).map((p) =>
-        `<button data-add="${p.id}" ${p.estoque ? '' : 'disabled'}>${esc(p.nome)}<br><b>${rs(p.preco)}</b><br><small class="${p.estoque <= p.minimo ? 'baixo' : ''}">${p.estoque ? p.estoque + ' disponíveis' : 'acabou'}</small></button>`).join('')}</div>`).join('')}
+        `<button data-add="${p.id}" ${p.estoque > 0 ? '' : 'disabled'}>${esc(p.nome)}<br><b>${rs(p.preco)}</b><br><small class="${p.estoque <= p.minimo ? 'baixo' : ''}">${p.estoque > 0 ? p.estoque + ' disponíveis' : 'acabou'}</small></button>`).join('')}</div>`).join('')}
       <h2>Comanda</h2>
       <div class="cartao">${c.itens.map((i, n) => `<div class="linha"><span>${i.qtd}x ${esc(i.nome)}</span><span>${rs(i.preco * i.qtd)} <button data-tirar="${n}" aria-label="Tirar um ${esc(i.nome)}">−</button></span></div>`).join('') || 'Toque num produto para adicionar.'}
       <p class="total">Total ${rs(L.total(c))}</p></div>
@@ -110,8 +175,10 @@ const telas = {
       <button class="principal" data-fechar>Fechar o dia</button>
       <h2>Dias anteriores</h2>
       <div class="cartao">${estado.dias.slice().reverse().map((d) => linha(esc(d.data), rs(d.vendido) + ' · sobra ' + rs(d.sobra))).join('') || 'Nenhum ainda.'}</div>
+      ${estado.conflitos.length ? `<h2>Para conferir</h2><div class="cartao">${estado.conflitos.map((c) => `<p><b>${esc(c.oque)}</b> às ${new Date(c.em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} não foi feito.<br>${esc(c.detalhe)}</p>`).join('')}</div>` : ''}
+      ${enderecos.length ? `<h2>Conectar outro celular</h2><div class="cartao">No mesmo Wi-Fi, abra este endereço no navegador do celular:${enderecos.map((u) => `<p><b class="link">${esc(u)}</b></p>`).join('')}</div>` : ''}
       <h2>Cópia dos dados</h2>
-      <p><small>Os dados ficam só neste aparelho. Baixe uma cópia de vez em quando.</small></p>
+      <p><small>${EM_REDE ? 'Os dados ficam no computador da loja.' : 'Os dados ficam só neste aparelho.'} Baixe uma cópia de vez em quando.</small></p>
       <div class="cartao linha"><button data-baixar>Baixar cópia</button><label>Restaurar cópia<input type="file" id="restaurar" accept=".json"></label><button data-zerar>Começar do zero</button></div>`;
   },
 };
@@ -123,38 +190,44 @@ function desenhar() {
   $('nav [data-aba=brasa]').textContent = 'Churrasqueira' + (n ? ' (' + n + ')' : '');
 }
 
+const nomeProduto = (id) => (estado.produtos.find((p) => p.id === id) || {}).nome || '';
+const comandaAtual = () => estado.comandas.find((c) => c.id === atual);
+const nomeComanda = () => (comandaAtual() || {}).nome || '';
+const totalAtual = () => (comandaAtual() ? L.total(comandaAtual()) : 0);
+
 document.addEventListener('click', (ev) => {
   const b = ev.target.closest('button'); if (!b) return;
   const d = b.dataset;
   if (d.aba) { aba = d.aba; editando = null; desenhar(); }
   else if (d.abrir) { atual = +d.abrir; desenhar(); }
   else if ('voltar' in d) { atual = null; desenhar(); }
-  else if (d.add) mudar((e) => L.adicionar(e, atual, +d.add));
-  else if (d.tirar) mudar((e) => L.remover(e, atual, +d.tirar));
-  else if ('cancelar' in d && confirm('Cancelar esta comanda? Os itens voltam ao estoque.')) mudar((e) => L.cancelar(e, atual));
+  else if (d.add) agir('adicionar', { comanda: atual, produto: +d.add }, nomeComanda() + ', ' + nomeProduto(+d.add));
+  else if (d.tirar) { const i = estado.comandas.find((c) => c.id === atual).itens[+d.tirar]; agir('remover', { comanda: atual, produto: i.produtoId, preco: i.preco }, nomeComanda() + ', ' + i.nome); }
+  else if ('cancelar' in d && confirm('Cancelar esta comanda? Os itens voltam ao estoque.')) agir('cancelar', { comanda: atual }, nomeComanda());
   else if (d.editar) { editando = +d.editar; desenhar(); $('[data-form=produto]').scrollIntoView(); }
-  else if (d.pronto) mudar((e) => L.pronto(e, +d.pronto));
+  else if (d.pronto) agir('pronto', { comanda: +d.pronto });
   else if ('excluir' in d && confirm('Excluir este produto? As vendas já feitas continuam registradas.')) {
     const id = editando; editando = null;
-    if (!mudar((e) => L.excluirProduto(e, id))) editando = id;
+    if (!agir('excluir', { id }, nomeProduto(id))) editando = id;
   }
   else if ('novo' in d) { editando = null; desenhar(); }
-  else if ('fechar' in d && confirm(estado.fila.length ? 'Ainda há pedidos na churrasqueira. Fechar o dia limpa essa fila. Fechar mesmo assim?' : 'Fechar o dia?')) mudar((e) => L.fecharDia(e, new Date().toLocaleDateString('pt-BR')));
+  else if ('fechar' in d && confirm(estado.fila.length ? 'Ainda há pedidos na churrasqueira. Fechar o dia limpa essa fila. Fechar mesmo assim?' : 'Fechar o dia?')) agir('fechar', { data: new Date().toLocaleDateString('pt-BR') });
   else if ('baixar' in d) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([localStorage.getItem(CHAVE) || JSON.stringify(estado)], { type: 'application/json' }));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(estado)], { type: 'application/json' }));
     a.download = 'espetinho-copia.json'; a.click(); URL.revokeObjectURL(a.href);
-  } else if ('zerar' in d && confirm('Apagar TODOS os dados deste aparelho? Não dá para desfazer.')) {
-    bloqueado = false; atual = null; mudar((e) => Object.assign(e, L.vazio()));
+  } else if ('zerar' in d && confirm('Apagar TODOS os dados' + (EM_REDE ? ', em todos os aparelhos' : ' deste aparelho') + '? Não dá para desfazer.')) {
+    bloqueado = false; atual = null; agir('zerar');
   }
 });
 
 document.addEventListener('change', async (ev) => {
+  if (ev.target.tagName === 'SELECT') ev.target.dataset.mexido = '1';
   if (ev.target.id !== 'restaurar' || !ev.target.files[0]) return;
   try {
     const novo = L.validar(JSON.parse(await ev.target.files[0].text()));
     if (!confirm('Trocar os dados atuais pelos da cópia?')) return;
-    bloqueado = false; atual = null; mudar((e) => Object.assign(e, novo));
+    bloqueado = false; atual = null; agir('restaurar', { dados: novo });
   } catch (erro) { avisar('Essa cópia não pôde ser lida.'); }
 });
 
@@ -162,12 +235,13 @@ document.addEventListener('submit', (ev) => {
   ev.preventDefault();
   const f = ev.target, v = Object.fromEntries(new FormData(f));
   const acoes = {
-    abrir: () => { const id = mudar((e) => L.abrirComanda(e, v.nome)); if (id) { atual = id; desenhar(); } },
-    pagar: () => { const t = mudar((e) => L.pagar(e, atual, v.forma, cent(v.recebido))); if (t !== undefined) { atual = null; desenhar(); avisar('Pago!' + (t > 0 && t !== true ? ' Troco: ' + rs(t) : '')); } },
-    comprar: () => mudar((e) => L.comprarCarne(e, v.nome, num(v.kg), cent(v.valor))),
-    montar: () => { const u = mudar((e) => L.montar(e, +v.carne, +v.produto, num(v.kg), num(v.qtd), cent(v.extra))); if (u !== undefined) avisar('Guardado. Cada espeto saiu por ' + rs(u) + '.'); },
-    perda: () => mudar((e) => L.perder(e, +v.produto, num(v.qtd))),
-    produto: () => { const antes = editando; editando = null; if (!mudar((e) => L.salvarProduto(e, { id: antes, nome: v.nome, categoria: v.categoria, preco: cent(v.preco), custo: cent(v.custo), estoque: num(v.estoque), minimo: num(v.minimo) }))) editando = antes; },
+    abrir: () => { const id = agir('abrir', { nome: v.nome, novoId: novoId() }, v.nome); if (id) { atual = id; desenhar(); } },
+    pagar: () => { const t = agir('pagar', { comanda: atual, forma: v.forma, recebido: cent(v.recebido) || 0, total: totalAtual() }, nomeComanda() + ', ' + rs(totalAtual()) + ' em ' + v.forma); if (t !== undefined) { atual = null; desenhar(); avisar('Pago!' + (t > 0 && t !== true ? ' Troco: ' + rs(t) : '')); } },
+    comprar: () => agir('comprar', { nome: v.nome, kg: num(v.kg), valor: cent(v.valor), novoId: novoId() }, v.nome),
+    montar: () => { const u = agir('montar', { carne: +v.carne, produto: +v.produto, kg: num(v.kg), qtd: num(v.qtd), extra: cent(v.extra) }, nomeProduto(+v.produto)); if (u !== undefined) avisar('Guardado. Cada espeto saiu por ' + rs(u) + '.'); },
+    perda: () => agir('perder', { produto: +v.produto, qtd: num(v.qtd) }, nomeProduto(+v.produto)),
+    produto: () => { const antes = editando; editando = null; const p = estado.produtos.find((x) => x.id === antes), dados = { nome: v.nome, categoria: v.categoria, preco: cent(v.preco), custo: cent(v.custo), minimo: num(v.minimo) };
+      if (!agir('produto', p ? { ...dados, id: antes, ajuste: num(v.estoque) - p.estoque } : { ...dados, novoId: novoId(), estoque: num(v.estoque) }, v.nome)) editando = antes; },
   };
   acoes[f.dataset.form]();
 });
@@ -175,3 +249,4 @@ document.addEventListener('submit', (ev) => {
 carregar();
 desenhar();
 setInterval(() => { if (aba === 'brasa') desenhar(); }, 30000); // atualiza os minutos de espera
+if (EM_REDE) { sincronizar(); setInterval(sincronizar, 2000); addEventListener('online', sincronizar); }

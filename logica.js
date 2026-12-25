@@ -5,10 +5,10 @@
   const naoNegativo = (n, campo) => (Number.isFinite(n) && n >= 0 ? n : falha(campo + ' não pode ser negativo nem ficar vazio.'));
   const inteiro = (n, campo) => (Number.isInteger(positivo(n, campo)) ? n : falha(campo + ' precisa ser um número inteiro.'));
   const produto = (e, id) => e.produtos.find((p) => p.id === id) || falha('Produto não encontrado.');
-  const comanda = (e, id) => e.comandas.find((c) => c.id === id) || falha('Comanda não encontrada.');
+  const comanda = (e, id) => e.comandas.find((c) => c.id === id) || falha('Essa comanda já foi recebida ou cancelada.');
   const total = (c) => c.itens.reduce((s, i) => s + i.preco * i.qtd, 0);
 
-  const vazio = () => ({ versao: 1, produtos: [], carnes: [], comandas: [], vendas: [], perdas: [], dias: [], fila: [], seq: 1 });
+  const vazio = () => ({ versao: 1, produtos: [], carnes: [], comandas: [], vendas: [], perdas: [], dias: [], fila: [], conflitos: [], seq: 1 });
 
   function exemplo() {
     const e = vazio();
@@ -25,13 +25,14 @@
     return e;
   }
 
-  function salvarProduto(e, d) {
+  // forca = repetir algo que já aconteceu em outro aparelho: o estoque pode ficar negativo, a venda não se perde.
+  function salvarProduto(e, d, forca) {
     const nome = String(d.nome || '').trim() || falha('Dê um nome ao produto.');
     positivo(d.preco, 'Preço de venda'); naoNegativo(d.custo, 'Custo'); naoNegativo(d.minimo, 'Mínimo');
-    if (!Number.isInteger(d.estoque) || d.estoque < 0) falha('Estoque precisa ser um número inteiro, zero ou mais.');
+    if (!Number.isInteger(d.estoque) || (d.estoque < 0 && !forca)) falha('Estoque precisa ser um número inteiro, zero ou mais.');
     const dados = { nome, categoria: d.categoria, preco: d.preco, custo: d.custo, estoque: d.estoque, minimo: d.minimo };
     if (d.id) Object.assign(produto(e, d.id), dados);
-    else e.produtos.push({ id: e.seq++, ...dados });
+    else e.produtos.push({ id: d.novoId || e.seq++, ...dados });
   }
 
   function excluirProduto(e, id) {
@@ -40,39 +41,42 @@
     e.produtos = e.produtos.filter((x) => x !== p);
   }
 
-  function comprarCarne(e, nome, kg, valorPago) {
+  function comprarCarne(e, nome, kg, valorPago, novoId) {
     nome = String(nome || '').trim() || falha('Diga qual é a carne.');
     positivo(kg, 'Quantidade em kg'); positivo(valorPago, 'Valor pago');
     let c = e.carnes.find((x) => x.nome.toLowerCase() === nome.toLowerCase());
-    if (!c) e.carnes.push((c = { id: e.seq++, nome, kg: 0, custoKg: 0 }));
-    c.custoKg = Math.round((c.kg * c.custoKg + valorPago) / (c.kg + kg));
+    if (!c) e.carnes.push((c = { id: novoId || e.seq++, nome, kg: 0, custoKg: 0 }));
+    const tinha = Math.max(0, c.kg);
+    c.custoKg = Math.round((tinha * c.custoKg + valorPago) / (tinha + kg));
     c.kg = Math.round((c.kg + kg) * 1000) / 1000;
   }
 
   // "Usei X kg e fiz N espetos": baixa a carne e calcula o custo de cada um.
-  function montar(e, carneId, produtoId, kg, qtd, extra) {
+  function montar(e, carneId, produtoId, kg, qtd, extra, forca) {
     const c = e.carnes.find((x) => x.id === carneId) || falha('Escolha a carne.');
     const p = produto(e, produtoId);
     positivo(kg, 'Quantidade em kg'); inteiro(qtd, 'Quantidade de espetos'); naoNegativo(extra, 'Custo extra');
-    if (kg > c.kg + 1e-9) falha('Só há ' + c.kg + ' kg de ' + c.nome + '.');
+    if (!forca && kg > c.kg + 1e-9) falha('Só há ' + c.kg + ' kg de ' + c.nome + '.');
     const unitario = (kg * c.custoKg) / qtd + extra;
     // média entre os espetos que já estavam prontos e os novos
-    p.custo = Math.round((p.estoque * p.custo + qtd * unitario) / (p.estoque + qtd));
+    const prontos = Math.max(0, p.estoque);
+    p.custo = Math.round((prontos * p.custo + qtd * unitario) / (prontos + qtd));
     p.estoque += qtd;
     c.kg = Math.round((c.kg - kg) * 1000) / 1000;
     return Math.round(unitario);
   }
 
-  function abrirComanda(e, nome) {
-    const c = { id: e.seq++, nome: String(nome || '').trim() || 'Balcão ' + e.seq, itens: [] };
+  function abrirComanda(e, nome, novoId) {
+    const n = e.seq++;
+    const c = { id: novoId || n, nome: String(nome || '').trim() || 'Balcão ' + e.seq, itens: [] };
     e.comandas.push(c);
     return c.id;
   }
 
   // O estoque é reservado quando o item entra na comanda.
-  function adicionar(e, comandaId, produtoId, agora = Date.now()) {
+  function adicionar(e, comandaId, produtoId, agora = Date.now(), forca = false) {
     const c = comanda(e, comandaId), p = produto(e, produtoId);
-    if (p.estoque < 1) falha(p.nome + ' acabou.');
+    if (p.estoque < 1 && !forca) falha(p.nome + ' acabou.');
     let i = c.itens.find((x) => x.produtoId === p.id && x.preco === p.preco && x.custo === p.custo);
     if (!i) c.itens.push((i = { produtoId: p.id, nome: p.nome, preco: p.preco, custo: p.custo, qtd: 0 }));
     i.qtd++; p.estoque--;
@@ -131,10 +135,10 @@
     return troco;
   }
 
-  function perder(e, produtoId, qtd) {
+  function perder(e, produtoId, qtd, forca) {
     const p = produto(e, produtoId);
     inteiro(qtd, 'Quantidade perdida');
-    if (qtd > p.estoque) falha('Só há ' + p.estoque + ' no estoque.');
+    if (!forca && qtd > p.estoque) falha('Só há ' + p.estoque + ' no estoque.');
     p.estoque -= qtd;
     e.perdas.push({ nome: p.nome, qtd, custo: p.custo * qtd });
   }
@@ -151,17 +155,60 @@
     if (e.comandas.length) falha('Há comandas abertas. Receba ou cancele antes de fechar o dia.');
     if (!e.vendas.length && !e.perdas.length) falha('Não há nada para fechar.');
     e.dias.push({ data, ...resumo(e), detalhe: { vendas: e.vendas, perdas: e.perdas } });
-    e.vendas = []; e.perdas = []; e.fila = [];
+    e.vendas = []; e.perdas = []; e.fila = []; e.conflitos = [];
   }
 
   function validar(e) {
     const listas = ['produtos', 'carnes', 'comandas', 'vendas', 'perdas', 'dias'];
     if (!e || e.versao !== 1 || !listas.every((k) => Array.isArray(e[k]))) falha('Arquivo de dados inválido.');
     if (!Array.isArray(e.fila)) e.fila = []; // dados salvos antes da churrasqueira
+    if (!Array.isArray(e.conflitos)) e.conflitos = [];
     return e;
   }
 
-  const api = { vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
+  // Cada ação vira um registro {id, tipo, a, em}. Todos os aparelhos repetem os mesmos
+  // registros, na ordem do servidor, e por isso chegam ao mesmo resultado.
+  const OPS = {
+    produto(e, a, em, forca) {
+      const d = { ...a };
+      if (a.id) d.estoque = produto(e, a.id).estoque + a.ajuste; // soma a diferença, sem apagar vendas de outro aparelho
+      salvarProduto(e, d, forca);
+    },
+    excluir: (e, a) => excluirProduto(e, a.id),
+    comprar: (e, a) => comprarCarne(e, a.nome, a.kg, a.valor, a.novoId),
+    montar: (e, a, em, forca) => montar(e, a.carne, a.produto, a.kg, a.qtd, a.extra, forca),
+    abrir: (e, a) => abrirComanda(e, a.nome, a.novoId),
+    adicionar: (e, a, em, forca) => adicionar(e, a.comanda, a.produto, em, forca),
+    remover(e, a) {
+      const n = comanda(e, a.comanda).itens.findIndex((i) => i.produtoId === a.produto && i.preco === a.preco);
+      remover(e, a.comanda, n);
+    },
+    cancelar: (e, a) => cancelar(e, a.comanda),
+    pagar(e, a) {
+      if (total(comanda(e, a.comanda)) !== a.total) falha('O total da comanda mudou em outro aparelho. Confira e receba de novo.');
+      return pagar(e, a.comanda, a.forma, a.recebido);
+    },
+    pronto: (e, a) => pronto(e, a.comanda),
+    perder: (e, a, em, forca) => perder(e, a.produto, a.qtd, forca),
+    fechar: (e, a) => fecharDia(e, a.data),
+    zerar: (e) => { Object.assign(e, vazio()); },
+    restaurar: (e, a) => { Object.assign(e, validar(JSON.parse(JSON.stringify(a.dados)))); },
+  };
+  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir comanda', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar comanda', pagar: 'Pagamento', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia' };
+
+  const executar = (e, op, forca) => (Object.hasOwn(OPS, op.tipo) ? OPS[op.tipo](e, op.a || {}, op.em, forca) : falha('Ação desconhecida.'));
+
+  // Repete um registro. Se não couber mais, nada muda e o caso aparece para alguém conferir.
+  function repetir(e, op) {
+    const copia = JSON.parse(JSON.stringify(e));
+    try { executar(copia, op, true); return copia; }
+    catch (erro) {
+      if (op.tipo !== 'pronto') e.conflitos.push({ id: op.id, em: op.em, oque: NOMES[op.tipo] || 'Ação', detalhe: (op.rotulo ? op.rotulo + ': ' : '') + erro.message });
+      return e;
+    }
+  }
+
+  const api = { OPS, executar, repetir, vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
   if (typeof module !== 'undefined') module.exports = api;
   else raiz.L = api;
 })(this);

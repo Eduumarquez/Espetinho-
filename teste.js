@@ -69,3 +69,25 @@ test('excluir produto só fora de comanda aberta', () => {
   L.excluirProduto(e, p.id);
   assert.equal(e.produtos.length, 5);
 });
+
+test('dois aparelhos: mesma ordem dá o mesmo resultado e nada se perde', () => {
+  const op = (id, tipo, a) => ({ id, tipo, a, em: 1 });
+  const base = L.exemplo(), p = base.produtos[0];
+  p.estoque = 1;
+  const ops = [
+    op('1', 'abrir', { nome: 'A', novoId: 1001 }), op('2', 'abrir', { nome: 'B', novoId: 1002 }),
+    op('3', 'adicionar', { comanda: 1001, produto: p.id }), op('4', 'adicionar', { comanda: 1002, produto: p.id }),
+    op('5', 'pagar', { comanda: 1001, forma: 'Pix', recebido: 0, total: 800 }),
+    op('6', 'pagar', { comanda: 1001, forma: 'Pix', recebido: 0, total: 800 }), // cobrada duas vezes
+    op('7', 'produto', { id: p.id, nome: p.nome, categoria: p.categoria, preco: 900, custo: 480, minimo: 10, ajuste: 10 }),
+    op('8', 'pagar', { comanda: 1002, forma: 'Pix', recebido: 0, total: 700 }), // total mudou
+  ];
+  const rodar = () => ops.reduce((e, o) => L.repetir(e, o), JSON.parse(JSON.stringify(base)));
+  const e = rodar();
+  assert.deepEqual(e, rodar());
+  assert.equal(e.produtos[0].estoque, 9); // 1 - 2 vendidos + 10
+  assert.equal(e.vendas.length, 1);
+  assert.deepEqual(e.conflitos.map((c) => c.id), ['6', '8']);
+  assert.equal(e.comandas.length, 1);
+  assert.throws(() => L.executar(e, op('9', 'constructor', {}), true), /desconhecida/);
+});

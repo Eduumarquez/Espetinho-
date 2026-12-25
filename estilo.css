@@ -17,3 +17,6 @@ nav button { flex: 1 1 auto; font-size: 13px; padding: 4px; }
 .espera { font-size: 20px; margin: 6px 0; }
 nav button[aria-current] { background: #222; color: #fff; }
 #aviso { position: fixed; top: 8px; left: 8px; right: 8px; max-width: 620px; margin: auto; padding: 12px; border-radius: 10px; background: #222; color: #fff; z-index: 2; }
+#conexao { text-align: center; font-size: 13px; padding: 4px; }
+#conexao.ok { color: #2c6b35; } #conexao.fora { background: #b00020; color: #fff; }
+.link { overflow-wrap: anywhere; user-select: all; }
