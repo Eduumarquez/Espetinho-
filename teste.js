@@ -133,3 +133,16 @@ test('desfazer o Pronto devolve o pedido para a fila', () => {
   L.executar(e, { tipo: 'refila', a: { itens } });
   assert.deepEqual([e.fila.length, e.fila[0].qtd, e.fila[0].desde], [1, 3, 5]);
 });
+
+test('dados da espetaria', () => {
+  const e = L.exemplo(), logo = 'data:image/png;base64,AAAA';
+  L.salvarLoja(e, { nome: ' Brasa Boa ', mesas: 20, logo });
+  L.salvarLoja(e, { nome: 'Brasa Boa', mesas: 0 });
+  assert.deepEqual(e.loja, { nome: 'Brasa Boa', mesas: 0, logo });
+  L.salvarLoja(e, { nome: '', mesas: 5, logo: '' });
+  assert.equal(e.loja.logo, '');
+  assert.throws(() => L.salvarLoja(e, { nome: 'x', mesas: 101 }), /mesas/);
+  assert.throws(() => L.salvarLoja(e, { nome: 'x', mesas: 5, logo: 'https://site/x.png' }), /logo/);
+  const antigo = L.exemplo(); delete antigo.loja;
+  assert.equal(L.validar(antigo).loja.mesas, 12);
+});

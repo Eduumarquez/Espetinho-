@@ -24,10 +24,16 @@ if (fs.existsSync(ARQ)) {
 const vistos = new Set(ops.map((o) => o.id));
 const enderecos = () => Object.values(os.networkInterfaces()).flat().filter((i) => i.family === 'IPv4' && !i.internal).map((i) => `http://${i.address}:${PORTA}/#${chave}`);
 
+// Muda sempre que o sistema é atualizado. Os aparelhos abertos percebem e recarregam sozinhos.
+const versao = () => crypto.createHash('sha256').update(['index.html', 'app.js', 'logica.js', 'estilo.css'].map((f) => fs.statSync(path.join(__dirname, f)).mtimeMs).join()).digest('hex').slice(0, 12);
+
 const servidor = http.createServer((req, res) => {
   const enviar = (codigo, corpo, tipo = 'application/json') => { res.writeHead(codigo, { 'Content-Type': tipo.startsWith('font') ? tipo : tipo + '; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(corpo); };
   const pagina = PAGINAS[req.url.split('?')[0]];
-  if (req.method === 'GET' && pagina) return enviar(200, fs.readFileSync(path.join(__dirname, pagina[0])), pagina[1]);
+  if (req.method === 'GET' && pagina) {
+    const corpo = fs.readFileSync(path.join(__dirname, pagina[0]));
+    return enviar(200, pagina[0] === 'index.html' ? corpo.toString('utf8').replace('__VERSAO__', versao()) : corpo, pagina[1]);
+  }
   if (req.method !== 'POST' || req.url !== '/sync') return enviar(404, '{}');
   if (req.headers['x-chave'] !== chave) return enviar(403, '{"erro":"chave"}');
   let partes = [], tamanho = 0;
@@ -46,7 +52,7 @@ const servidor = http.createServer((req, res) => {
         novas.forEach((o) => { vistos.add(o.id); ops.push(o); });
       }
       const desde = p.loja === loja && Number.isInteger(p.desde) && p.desde >= 0 && p.desde <= ops.length ? p.desde : 0;
-      enviar(200, JSON.stringify({ loja, desde, ops: ops.slice(desde), enderecos: enderecos() }));
+      enviar(200, JSON.stringify({ loja, versao: versao(), desde, ops: ops.slice(desde), enderecos: enderecos() }));
     } catch (erro) { console.error(erro.message); enviar(400, '{"erro":"pedido"}'); }
   });
 });

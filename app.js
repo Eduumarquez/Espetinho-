@@ -12,6 +12,7 @@ let estado, aba = 'vender', atual = null, bloqueado = false;
 // Aberto pelo servidor: vários aparelhos. Aberto direto do arquivo: só este aparelho.
 const EM_REDE = location.protocol.startsWith('http');
 const CHAVE_REDE = 'espetinho-rede-v1';
+const VERSAO = $('meta[name=versao]').content;
 let base, desde = 0, loja = null, pend = [], acesso = '', conectado = null, enderecos = [], sincronizando = false, jaSincronizou = false;
 
 // Cada aparelho pode ter uma função: tudo, só comandas ou só churrasqueira.
@@ -44,7 +45,7 @@ function tocar(notas) {
 const copiar = (x) => JSON.parse(JSON.stringify(x));
 const novoId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
 const refazer = () => { estado = pend.reduce((e, op) => L.repetir(e, op), copiar(base)); };
-const gravar = (b = base, p = pend) => localStorage.setItem(EM_REDE ? CHAVE_REDE : CHAVE, JSON.stringify(EM_REDE ? { base: b, desde, loja, pend: p } : b));
+const gravar = (b = base, p = pend) => localStorage.setItem(EM_REDE ? CHAVE_REDE : CHAVE, JSON.stringify(EM_REDE ? { versao: VERSAO, base: b, desde, loja, pend: p } : b));
 
 function carregar() {
   if (EM_REDE) {
@@ -55,7 +56,7 @@ function carregar() {
   try {
     const salvo = localStorage.getItem(EM_REDE ? CHAVE_REDE : CHAVE);
     if (!salvo) base = L.exemplo();
-    else if (EM_REDE) { const s = JSON.parse(salvo); base = L.validar(s.base); desde = s.desde; loja = s.loja; pend = s.pend; }
+    else if (EM_REDE) { const s = JSON.parse(salvo); base = L.validar(s.base); desde = s.desde; pend = s.pend; loja = s.versao === VERSAO ? s.loja : null; } // versão nova: refaz tudo a partir do servidor
     else base = L.validar(JSON.parse(salvo));
     refazer();
   } catch (erro) {
@@ -97,6 +98,10 @@ async function sincronizar() {
     if (!r.ok) throw new Error('servidor');
     const d = await r.json(), feitas = new Set(d.ops.map((o) => o.id));
     enderecos = d.enderecos;
+    if (d.versao !== VERSAO) { // o sistema foi atualizado: recarrega assim que a pessoa não estiver no meio de algo
+      if (!folha && !(document.activeElement && document.activeElement.matches('input, select'))) location.reload();
+      return;
+    }
     if (d.ops.length || d.loja !== loja || d.desde !== desde) {
       const antes = estado.conflitos.length, meus = new Set(pend.map((o) => o.id)), filaAntes = estado.fila;
       const novidades = d.loja === loja && d.desde === desde && jaSincronizou ? d.ops.filter((o) => !meus.has(o.id)) : []; // ao abrir a página, nada é novidade
@@ -156,6 +161,8 @@ const opcoes = (lista, sel) => lista.map((x) => `<option value="${x.id}" ${x.id 
 const linha = (a, b, classe = '') => `<div class="linha ${classe}"><span>${a}</span><b>${b}</b></div>`;
 const hora = (em) => new Date(em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const naBrasa = (c) => estado.fila.filter((f) => f.comandaId === c.id).reduce((s, f) => s + f.qtd, 0);
+const logo = () => (estado.loja.logo ? `<img src="${esc(estado.loja.logo)}" alt="">` : '');
+const marca = () => (estado.loja.nome || estado.loja.logo ? `<div class="marca">${logo()}<span class="placa">${esc(estado.loja.nome)}</span></div>` : '');
 const vaiNaBrasa = (id) => (estado.produtos.find((p) => p.id === id) || {}).categoria !== 'Bebidas';
 const foiFiado = (v) => (v.pagos || []).some((p) => p.forma === 'Fiado');
 const resumoItens = (c) => c.itens.map((i) => i.qtd + 'x ' + esc(i.nome)).join(', ');
@@ -202,7 +209,7 @@ const telas = {
       const aberto = estado.comandas.reduce((t, x) => t + L.falta(x), 0), pagas = estado.vendas.map((v, k) => ({ v, k })).reverse();
       const vazio = (t, p) => `<div class="vazio"><h3>${t}</h3><p>${p}</p></div>`;
       const situacao = (x) => { const q = naBrasa(x); return q ? q + ' na brasa' : x.itens.some((i) => vaiNaBrasa(i.produtoId)) ? 'Tudo pronto' : ''; };
-      return `<div class="topo"><h1>Pedidos</h1><button class="principal" data-folha="abrir">Novo pedido</button></div>
+      return `${marca()}<div class="topo"><h1>Pedidos</h1><button class="principal" data-folha="abrir">Novo pedido</button></div>
         <div class="troca" role="group" aria-label="Quais pedidos mostrar"><button data-ver="pagar" aria-pressed="${!verPagas}">A pagar (${estado.comandas.length})</button><button data-ver="pagas" aria-pressed="${verPagas}">Encerrados (${pagas.length})</button></div>
         ${verPagas ? (pagas.length ? `<div class="lista">${pagas.map(({ v, k }) => `<button data-folha="venda" data-id="${k + 1}"><span class="linha"><span><b>${esc(v.nome)}</b><small>${[(foiFiado(v) ? 'No fiado' : 'Pago') + (v.em ? ' às ' + hora(v.em) : ''), v.id && naBrasa(v) ? naBrasa(v) + ' ainda na brasa' : ''].filter(Boolean).join(', ')}</small></span><span class="valor">${rs(v.total)}</span></span></button>`).join('')}</div>` : vazio('Nenhum pedido encerrado hoje', 'Os pedidos aparecem aqui depois que você recebe ou anota no fiado.'))
           : estado.comandas.length ? `<p class="linha"><span>Total para receber</span><b class="placa" style="font-size:24px">${rs(aberto)}</b></p><div class="mesas">${estado.comandas.map((x) => `<button class="mesa" data-abrir="${x.id}"><span class="linha cheia"><span class="placa">${esc(x.nome)}</span><small>${x.em ? hora(x.em) : ''}</small></span>
@@ -239,12 +246,14 @@ const telas = {
           <ul>${p.itens.map((i) => `<li><b>${i.qtd}</b>${esc(i.nome)}</li>`).join('')}</ul><button class="grande" data-pronto="${p.comandaId}">Pronto</button></div>`; }).join('')}</div>`;
   },
   gestao() {
+    const lj = estado.loja;
     const r = L.resumo(estado), a = acabando().length, item = (alvo, nome, sub, valor = '') => `<button data-aba="${alvo}"><span class="linha"><span><b>${nome}</b><small>${sub}</small></span><span class="valor">${valor}</span></span></button>`;
     return `<div class="estreita"><div class="topo"><h1>Gestão</h1></div>
       <div class="lista">${item('dia', 'Fechar o dia', estado.conflitos.length ? `<span class="baixo">${plural(estado.conflitos.length, 'caso', 'casos')} para conferir</span>` : plural(r.vendas, 'venda', 'vendas') + ' hoje', rs(r.vendido))}
       ${item('estoque', 'Estoque', a ? `<span class="baixo">${plural(a, 'produto acabando', 'produtos acabando')}</span>` : 'Tudo em ordem')}
       ${item('precos', 'Preços e taxas', plural(estado.produtos.length, 'produto', 'produtos'))}
       ${EM_REDE ? item('conectar', 'Conectar celular', conectado === true ? 'Este aparelho está sincronizado' : 'Este aparelho está sem conexão') : ''}
+      <button data-folha="loja"><span class="linha"><span><b>Minha espetaria</b><small>${lj.nome ? esc(lj.nome) + ', ' : 'Nome, logo e '}${lj.mesas ? plural(lj.mesas, 'mesa', 'mesas') : 'sem mesas'}</small></span></span></button>
       <button data-folha="funcao"><span class="linha"><span><b>Função deste aparelho</b><small>Comanda, churrasqueira ou tudo</small></span><span class="valor">${FUNCOES[funcao][0]}</span></span></button>
       ${item('copia', 'Cópia dos dados', 'Guardar ou restaurar')}</div></div>`;
   },
@@ -285,19 +294,27 @@ const telas = {
 
 const folhas = {
   abrir() {
-    const abertas = new Set(estado.comandas.map((c) => c.nome.toLowerCase())), mesas = Array.from({ length: 12 }, (_, i) => 'Mesa ' + (i + 1)).filter((m) => !abertas.has(m.toLowerCase()));
+    const abertas = new Set(estado.comandas.map((c) => c.nome.toLowerCase())), mesas = Array.from({ length: estado.loja.mesas }, (_, i) => 'Mesa ' + (i + 1)).filter((m) => !abertas.has(m.toLowerCase()));
     return ['Novo pedido', `<div class="rapidos">${mesas.map((m) => `<button data-mesa="${m}">${m}</button>`).join('')}</div>
-      <h3 style="margin:20px 0 8px">Ou pelo nome</h3><form data-form="abrir">${campo('Nome do cliente (opcional)', 'nome', '', 'text')}<button class="principal grande">Abrir pedido</button></form>`];
+      ${mesas.length ? '<h3 style="margin:20px 0 8px">Ou pelo nome</h3>' : ''}<form data-form="abrir">${campo('Nome do cliente (opcional)', 'nome', '', 'text')}<button class="principal grande">Abrir pedido</button></form>`];
   },
   conta() { const c = comandaAtual(); return c && !LARGO.matches ? [esc(c.nome), conta(c)] : null; },
   fiado({ nome }) {
     const f = estado.fiados.find((x) => x.nome === nome); if (!f || !L.saldo(f)) return null;
     const fone = f.fone.length === 10 || f.fone.length === 11 ? '55' + f.fone : f.fone;
-    const texto = `Oi, ${f.nome}! Tudo bem? Passando para lembrar do seu fiado no espetinho: ${rs(L.saldo(f))}. Quando puder acertar, me avisa por aqui. Obrigado!`;
+    const texto = `Oi, ${f.nome}! Tudo bem? Passando para lembrar do seu fiado${estado.loja.nome ? ' (' + estado.loja.nome + ')' : ' no espetinho'}: ${rs(L.saldo(f))}. Quando puder acertar, me avisa por aqui. Obrigado!`;
     return [esc(f.nome), `<div class="total" style="margin-top:4px"><span>Deve</span><span>${rs(L.saldo(f))}</span></div>
       <a class="botao" target="_blank" rel="noopener" href="https://wa.me/${fone}?text=${encodeURIComponent(texto)}">Cobrar no WhatsApp</a>
       <h3 style="margin:22px 0 10px">Receber</h3><form data-form="quitar" data-nome="${esc(f.nome)}">${formas(L.FORMAS)}${campo('Quanto pagou (R$)', 'valor', dec(L.saldo(f)))}<button class="principal grande">Receber</button></form>
       <h3 style="margin:22px 0 4px">Histórico</h3><div class="itens">${f.lancamentos.map((l) => `<div><span>${l.valor < 0 ? 'Pagou em ' : ''}${esc(l.oque)}<br><small>${new Date(l.em).toLocaleDateString('pt-BR')}</small></span><span></span><b>${rs(l.valor)}</b></div>`).join('')}</div>`];
+  },
+  loja() {
+    const l = estado.loja, img = folha.logo === undefined ? l.logo : folha.logo;
+    return ['Minha espetaria', `<form data-form="loja">${campo('Nome da espetaria', 'nome', l.nome, 'text')}
+      ${campo('Quantas mesas (0 se não usa mesa)', 'mesas', l.mesas, 'numeric')}
+      <div class="escolher-logo">${img ? `<img src="${esc(img)}" alt="Logo escolhido">` : '<span class="sem-logo">Sem logo</span>'}
+        <div><label class="botao">${img ? 'Trocar logo' : 'Escolher logo'}<input type="file" id="logo" accept="image/*"></label>${img ? '<button type="button" class="simples perigo" data-tirar-logo>Tirar logo</button>' : ''}</div></div>
+      <button class="principal grande">Salvar</button></form>`];
   },
   funcao: () => ['Função deste aparelho', `<div class="lista">${Object.entries(FUNCOES).map(([k, [nome, sub]]) => `<button data-funcao="${k}" aria-pressed="${k === funcao}"><span class="linha"><span><b>${nome}</b><small>${sub}</small></span><span class="valor">${k === funcao ? 'Em uso' : ''}</span></span></button>`).join('')}</div>`],
   venda({ id }) {
@@ -329,6 +346,17 @@ const comandaAtual = () => estado.comandas.find((c) => c.id === atual);
 const nomeProduto = (id) => (estado.produtos.find((p) => p.id === id) || {}).nome || '';
 const nomeComanda = () => (comandaAtual() || {}).nome || '';
 const faltaAtual = () => (comandaAtual() ? L.falta(comandaAtual()) : 0);
+// Diminui a imagem no próprio aparelho: o logo viaja leve entre os celulares.
+async function reduzirImagem(arquivo) {
+  const url = URL.createObjectURL(arquivo);
+  try {
+    const i = new Image(); i.src = url; await i.decode();
+    const w = i.naturalWidth || 256, h = i.naturalHeight || 256, k = Math.min(1, 256 / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d').drawImage(i, 0, 0, c.width, c.height);
+    return c.toDataURL('image/png');
+  } finally { URL.revokeObjectURL(url); }
+}
 const abrirFolha = (tipo, dados = {}) => { folha = { tipo, ...dados }; desenhar(); $('#folha').scrollTop = 0; };
 const fecharFolha = () => { folha = null; desenhar(); };
 const confirmar = (titulo, texto, botao, acao, perigo = false) => abrirFolha('confirmar', { titulo, texto, botao, acao, perigo });
@@ -355,6 +383,8 @@ function desenhar() {
   $('#barra').hidden = !barra; $('nav').hidden = barra || funcao === 'brasa';
   if (barra) $('#barra').innerHTML = qtd ? `<div class="acoes"><button class="grande" data-depois>Pagar depois</button><button class="principal grande" data-folha="conta"><span>Receber ${rs(L.falta(c))}</span><small>Ver conta, ${plural(qtd, 'item', 'itens')}</small></button></div>` : '<p class="apoio" style="text-align:center">Toque nos produtos para montar o pedido.</p>';
   document.body.classList.toggle('noite', aba === 'brasa');
+  document.title = estado.loja.nome || 'Espetinho';
+  const icone = $('link[rel=icon]'), img = estado.loja.logo || 'data:,'; if (icone.getAttribute('href') !== img) icone.href = img;
 
   const dlg = $('#folha'), corpo = folha && folhas[folha.tipo](folha);
   if (corpo) {
@@ -385,6 +415,7 @@ document.addEventListener('click', (ev) => {
   if (d.aba) irPara(d.aba);
   else if (d.funcao) { usarFuncao(d.funcao); atual = null; irPara(d.funcao === 'brasa' ? 'brasa' : d.funcao === 'comanda' ? 'vender' : 'gestao'); ligarSom().then(redesenhar); avisar('Este aparelho agora é: ' + FUNCOES[d.funcao][0] + '.'); }
   else if ('som' in d) ligarSom().then(() => { redesenhar(); if (somLigado()) { tocar([660, 880]); avisar('Som ligado.'); } else avisar('Este navegador não deixou ligar o som.'); });
+  else if ('tirarLogo' in d) { folha.logo = ''; redesenhar(); }
   else if (d.como) { conectarComo = d.como; desenhar(); }
   else if ('fecharFolha' in d) fecharFolha();
   else if ('confirmar' in d) { const { acao } = folha; folha = null; desenhar(); acao(); }
@@ -422,6 +453,11 @@ document.addEventListener('click', (ev) => {
 document.addEventListener('input', (ev) => { if (ev.target.closest('[data-form=pagar]')) ajustarPagamento(); });
 document.addEventListener('change', async (ev) => {
   if (ev.target.tagName === 'SELECT') ev.target.dataset.mexido = '1';
+  if (ev.target.id === 'logo' && ev.target.files[0]) {
+    try { const l = await reduzirImagem(ev.target.files[0]); if (folha && folha.tipo === 'loja') { folha.logo = l; redesenhar(); } }
+    catch (erro) { avisar('Não consegui abrir essa imagem. Tente uma foto JPG ou PNG.'); }
+    return;
+  }
   if (ev.target.id !== 'restaurar' || !ev.target.files[0]) return;
   try {
     const novo = L.validar(JSON.parse(await ev.target.files[0].text()));
@@ -446,6 +482,7 @@ document.addEventListener('submit', (ev) => {
       avisar((v.forma === 'Fiado' ? 'Anotado no fiado.' : 'Recebido.') + (t > 0 && t !== true ? ' Troco: ' + rs(t) + '.' : '') + (resta ? ' Falta ' + rs(resta) + '.' : ' ' + nome + ': pedido encerrado.'));
     },
     quitar: () => guardar(agir('quitar', { nome: f.dataset.nome, valor: cent(v.valor), forma: v.forma }, f.dataset.nome), () => 'Recebido de ' + f.dataset.nome + '.'),
+    loja: () => guardar(agir('loja', { nome: v.nome, mesas: num(v.mesas), logo: folha.logo }), () => 'Dados da espetaria salvos.'),
     taxas: () => guardar(agir('taxas', { Pix: cent(v.Pix), 'Débito': cent(v['Débito']), 'Crédito': cent(v['Crédito']) }), () => 'Taxas salvas.'),
     comprar: () => guardar(agir('comprar', { nome: v.nome, kg: num(v.kg), valor: cent(v.valor), novoId: novoId() }, v.nome), () => 'Compra guardada.'),
     montar: () => guardar(agir('montar', { carne: +v.carne, produto: +v.produto, kg: num(v.kg), qtd: num(v.qtd), extra: cent(v.extra) }, nomeProduto(+v.produto)), (u) => 'Espetos guardados. Cada um saiu por ' + rs(u) + '.'),

@@ -8,7 +8,7 @@
   const comanda = (e, id) => e.comandas.find((c) => c.id === id) || falha('Esse pedido já foi pago ou cancelado.');
   const total = (c) => c.itens.reduce((s, i) => s + i.preco * i.qtd, 0);
 
-  const vazio = () => ({ versao: 1, produtos: [], carnes: [], comandas: [], vendas: [], perdas: [], dias: [], fila: [], conflitos: [], fiados: [], recebidos: [], taxas: {}, seq: 1 });
+  const vazio = () => ({ versao: 1, produtos: [], carnes: [], comandas: [], vendas: [], perdas: [], dias: [], fila: [], conflitos: [], fiados: [], recebidos: [], taxas: {}, loja: { nome: '', logo: '', mesas: 12 }, seq: 1 });
 
   function exemplo() {
     const e = vazio();
@@ -178,6 +178,14 @@
     e.recebidos.push({ nome: f.nome, valor, forma, taxa: taxaDe(e, forma, valor) });
   }
 
+  // logo: undefined mantém a atual, '' tira. Só imagem embutida, para nunca depender de internet.
+  function salvarLoja(e, { nome, mesas, logo }) {
+    nome = String(nome || '').trim().slice(0, 40);
+    if (!Number.isInteger(mesas) || mesas < 0 || mesas > 100) falha('O número de mesas precisa ficar entre 0 e 100.');
+    if (logo && (logo.length > 300000 || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(logo))) falha('Essa imagem não serve como logo.');
+    e.loja = { nome, mesas, logo: logo === undefined ? e.loja.logo : logo };
+  }
+
   function salvarTaxas(e, t) {
     const novas = {};
     ['Pix', 'Débito', 'Crédito'].forEach((k) => {
@@ -222,6 +230,7 @@
     if (!Array.isArray(e.fiados)) e.fiados = [];
     if (!Array.isArray(e.recebidos)) e.recebidos = [];
     if (!e.taxas) e.taxas = {};
+    if (!e.loja) e.loja = vazio().loja;
     return e;
   }
 
@@ -248,6 +257,7 @@
       return pagar(e, a.comanda, a.forma, a.recebido, a.valor, a.cliente, em);
     },
     quitar: (e, a, em) => receberFiado(e, a.nome, a.valor, a.forma, em),
+    loja: (e, a) => salvarLoja(e, a),
     taxas: (e, a) => salvarTaxas(e, a),
     pronto: (e, a) => pronto(e, a.comanda),
     refila: (e, a) => voltarParaFila(e, a.itens),
@@ -256,7 +266,7 @@
     zerar: (e) => { Object.assign(e, vazio()); },
     restaurar: (e, a) => { Object.assign(e, validar(JSON.parse(JSON.stringify(a.dados)))); },
   };
-  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir pedido', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar pedido', refila: 'Voltar para a brasa', pagar: 'Pagamento', quitar: 'Recebimento de fiado', taxas: 'Taxas', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia' };
+  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir pedido', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar pedido', refila: 'Voltar para a brasa', pagar: 'Pagamento', quitar: 'Recebimento de fiado', taxas: 'Taxas', loja: 'Dados da espetaria', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia' };
 
   const executar = (e, op, forca) => (Object.hasOwn(OPS, op.tipo) ? OPS[op.tipo](e, op.a || {}, op.em, forca) : falha('Ação desconhecida.'));
 
@@ -270,7 +280,7 @@
     }
   }
 
-  const api = { FORMAS, falta, pago, saldo, receberFiado, salvarTaxas, OPS, executar, repetir, vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
+  const api = { FORMAS, falta, pago, saldo, receberFiado, salvarTaxas, salvarLoja, OPS, executar, repetir, vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
   if (typeof module !== 'undefined') module.exports = api;
   else raiz.L = api;
 })(this);
