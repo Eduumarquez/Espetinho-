@@ -189,7 +189,19 @@ function mostrarConexao(c) {
 }
 
 // Redesenha por causa de outro aparelho sem apagar o que a pessoa está digitando.
+// Com o dedo na tela, espera soltar: trocar o botão no meio do toque faria o toque se perder.
+let tocando = false, adiado = false;
+addEventListener('pointerdown', () => { tocando = true; }, true);
+['pointerup', 'pointercancel'].forEach((t) => addEventListener(t, () => { tocando = false; setTimeout(() => { if (adiado && !tocando) { adiado = false; redesenhar(); } }, 60); }, true));
+// Só mexe na página quando o conteúdo mudou de verdade.
+const ultimoHtml = {};
+function trocar(seletor, html) {
+  const el = $(seletor);
+  if (ultimoHtml[seletor] === html && el.firstChild) return;
+  ultimoHtml[seletor] = html; el.innerHTML = html;
+}
 function redesenhar() {
+  if (tocando) { adiado = true; return; }
   const chaveDe = (el) => (el.form && el.name ? el.form.dataset.form + '/' + el.name + (el.type === 'radio' ? '/' + el.value : '') : null);
   const campos = () => [...document.querySelectorAll('form [name]')];
   const mexeu = (el) => (el.type === 'radio' ? el.checked && !el.defaultChecked : el.tagName === 'SELECT' ? el.dataset.mexido : el.value !== el.defaultValue);
@@ -493,7 +505,7 @@ function desenhar() {
   const fora = acessoNuvem !== 'ok';
   document.body.classList.toggle('sem-nav', fora);
   if (fora) {
-    $('#tela').innerHTML = telaConta[acessoNuvem](); $('nav').hidden = true; $('#barra').hidden = true; $('#conexao').hidden = true; document.body.classList.remove('noite');
+    trocar('#tela', telaConta[acessoNuvem]()); $('nav').hidden = true; $('#barra').hidden = true; $('#conexao').hidden = true; document.body.classList.remove('noite');
     const dlg = $('#folha'); if (dlg.open) dlg.close(); document.body.append($('#aviso'));
     return;
   }
@@ -501,18 +513,18 @@ function desenhar() {
   if (podem && !podem.includes(aba)) aba = podem[0];
   document.querySelectorAll('nav button').forEach((b) => { b.hidden = b.dataset.folha ? funcao !== 'comanda' : !!podem && !podem.includes(b.dataset.aba); });
   document.body.classList.toggle('sem-nav', funcao === 'brasa');
-  $('#tela').innerHTML = telas[aba]();
+  trocar('#tela', telas[aba]());
   const c = aba === 'vender' && comandaAtual(), gestao = ['gestao', 'estoque', 'producao', 'precos', 'dia', 'conectar', 'copia'].includes(aba);
   const qtd = c ? c.itens.reduce((s, i) => s + i.qtd, 0) : 0, barra = !!c && !LARGO.matches;
   $('#barra').hidden = !barra; $('nav').hidden = barra || funcao === 'brasa';
-  if (barra) $('#barra').innerHTML = qtd ? `<div class="acoes"><button class="grande" data-depois>Pagar depois</button><button class="principal grande" data-folha="conta"><span>Receber ${rs(L.falta(c))}</span><small>Ver conta, ${plural(qtd, 'item', 'itens')}</small></button></div>` : '<p class="apoio" style="text-align:center">Toque nos produtos para montar o pedido.</p>';
+  if (barra) trocar('#barra', qtd ? `<div class="acoes"><button class="grande" data-depois>Pagar depois</button><button class="principal grande" data-folha="conta"><span>Receber ${rs(L.falta(c))}</span><small>Ver conta, ${plural(qtd, 'item', 'itens')}</small></button></div>` : '<p class="apoio" style="text-align:center">Toque nos produtos para montar o pedido.</p>');
   document.body.classList.toggle('noite', aba === 'brasa');
   document.title = estado.loja.nome || 'Espetinho';
   const icone = $('link[rel=icon]'), img = estado.loja.logo || 'data:,'; if (icone.getAttribute('href') !== img) icone.href = img;
 
   const dlg = $('#folha'), corpo = folha && folhas[folha.tipo](folha);
   if (corpo) {
-    $('#folha-corpo').innerHTML = `<div class="topo"><h2 id="folha-titulo" style="margin:0">${corpo[0]}</h2>${folha.tipo === 'confirmar' ? '' : '<button class="volta" data-fechar-folha aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>'}</div>${corpo[1]}`;
+    trocar('#folha-corpo', `<div class="topo"><h2 id="folha-titulo" style="margin:0">${corpo[0]}</h2>${folha.tipo === 'confirmar' ? '' : '<button class="volta" data-fechar-folha aria-label="Fechar"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg></button>'}</div>${corpo[1]}`);
     if (!dlg.open) dlg.showModal();
   } else { folha = null; if (dlg.open) dlg.close(); $('#folha-corpo').innerHTML = ''; }
   (dlg.open ? dlg : document.body).append($('#aviso')); // o aviso precisa ficar por cima da folha
