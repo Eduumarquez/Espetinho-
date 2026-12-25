@@ -11,7 +11,8 @@ let estado, aba = 'vender', atual = null, bloqueado = false;
 
 // Aberto pelo servidor: vários aparelhos. Aberto direto do arquivo: só este aparelho.
 const EM_REDE = location.protocol.startsWith('http');
-const CHAVE_REDE = 'espetinho-rede-v1';
+const chaveRede = () => (Nuvem ? 'espetinho-nuvem-' + Nuvem.sessao().usuario : 'espetinho-rede-v1');
+let acessoNuvem = 'ok'; // na internet: 'entrar', 'semloja' ou 'ok'
 const VERSAO = $('meta[name=versao]').content;
 let base, desde = 0, loja = null, pend = [], acesso = '', conectado = null, enderecos = [], sincronizando = false, jaSincronizou = false;
 
@@ -45,16 +46,19 @@ function tocar(notas) {
 const copiar = (x) => JSON.parse(JSON.stringify(x));
 const novoId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
 const refazer = () => { estado = pend.reduce((e, op) => L.repetir(e, op), copiar(base)); };
-const gravar = (b = base, p = pend) => localStorage.setItem(EM_REDE ? CHAVE_REDE : CHAVE, JSON.stringify(EM_REDE ? { versao: VERSAO, base: b, desde, loja, pend: p } : b));
+const gravar = (b = base, p = pend) => localStorage.setItem(EM_REDE ? chaveRede() : CHAVE, JSON.stringify(EM_REDE ? { versao: VERSAO, base: b, desde, loja, pend: p } : b));
 
 function carregar() {
   if (EM_REDE) {
     const [h, f] = location.hash.slice(1).trim().toUpperCase().split('-');
-    if (f && FUNCOES[f.toLowerCase()]) { usarFuncao(f.toLowerCase()); history.replaceState(null, '', '#' + h); } // o QR code já traz a função
-    try { if (h) localStorage.setItem('espetinho-acesso', h); acesso = h || localStorage.getItem('espetinho-acesso') || ''; } catch { acesso = h; }
+    if (f && FUNCOES[f.toLowerCase()]) { usarFuncao(f.toLowerCase()); if (!Nuvem) history.replaceState(null, '', '#' + h); } // o QR code já traz a função
+    if (Nuvem) {
+      if (location.hash) history.replaceState(null, '', location.pathname);
+      if (!Nuvem.sessao()) { acessoNuvem = 'entrar'; base = L.exemplo(); estado = copiar(base); return; }
+    } else try { if (h) localStorage.setItem('espetinho-acesso', h); acesso = h || localStorage.getItem('espetinho-acesso') || ''; } catch { acesso = h; }
   }
   try {
-    const salvo = localStorage.getItem(EM_REDE ? CHAVE_REDE : CHAVE);
+    const salvo = localStorage.getItem(EM_REDE ? chaveRede() : CHAVE);
     if (!salvo) base = L.exemplo();
     else if (EM_REDE) { const s = JSON.parse(salvo); base = L.validar(s.base); desde = s.desde; pend = s.pend; loja = s.versao === VERSAO ? s.loja : null; } // versão nova: refaz tudo a partir do servidor
     else base = L.validar(JSON.parse(salvo));
@@ -88,18 +92,46 @@ function agir(tipo, a = {}, rotulo = '', antesDeDesenhar) {
   }
 }
 
+let faltaBaixar = false, versaoVista = VERSAO, versaoEm = 0;
+// Na internet, olha de minuto em minuto se saiu versão nova.
+async function versaoPublicada() {
+  if (Date.now() - versaoEm > 60000) {
+    versaoEm = Date.now();
+    try { const r = await fetch('/versao.txt', { cache: 'no-store', signal: AbortSignal.timeout(5000) }), t = (await r.text()).trim(); if (r.ok && /^[0-9a-f]{12}$/.test(t)) versaoVista = t; } catch { /* tenta no próximo minuto */ }
+  }
+  return versaoVista;
+}
+// No máximo uma vez por minuto, para nunca ficar recarregando sem parar.
+function recarregar() {
+  let ultima = 0; try { ultima = +sessionStorage.getItem('espetinho-recarga') || 0; sessionStorage.setItem('espetinho-recarga', Date.now()); } catch { return; }
+  if (Date.now() - ultima > 60000) location.reload(); else sessionStorage.setItem('espetinho-recarga', ultima);
+}
+function mudarConta(nova) {
+  if (acessoNuvem === nova) return;
+  acessoNuvem = nova; folha = null; desenhar();
+}
+
 async function sincronizar() {
-  if (!EM_REDE || bloqueado || sincronizando) return;
+  if (!EM_REDE || bloqueado || sincronizando || acessoNuvem === 'entrar') return;
   sincronizando = true;
   const enviados = pend.length;
   try {
+    let d;
+    if (Nuvem) {
+      const quem = Nuvem.sessao().usuario, r = await Nuvem.sincronizar({ loja, desde, ops: pend });
+      if (!Nuvem.sessao() || Nuvem.sessao().usuario !== quem || r.situacao !== 'ok') { if (r.situacao !== 'ok') mudarConta(r.situacao); return; }
+      d = { ...r.d, versao: await versaoPublicada(), enderecos: [location.origin + '/#'] };
+      mudarConta('ok');
+    } else {
     const r = await fetch('/sync', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Chave': acesso }, body: JSON.stringify({ loja, desde, ops: pend }), signal: AbortSignal.timeout(8000) });
     if (r.status === 403) { mostrarConexao('chave'); return; }
     if (!r.ok) throw new Error('servidor');
-    const d = await r.json(), feitas = new Set(d.ops.map((o) => o.id));
+    d = await r.json();
+    }
+    const feitas = new Set(d.ops.map((o) => o.id));
     enderecos = d.enderecos;
     if (d.versao !== VERSAO) { // o sistema foi atualizado: recarrega assim que a pessoa não estiver no meio de algo
-      if (!folha && !(document.activeElement && document.activeElement.matches('input, select'))) location.reload();
+      if (!folha && !(document.activeElement && document.activeElement.matches('input, select'))) recarregar();
       return;
     }
     if (d.ops.length || d.loja !== loja || d.desde !== desde) {
@@ -112,11 +144,12 @@ async function sincronizar() {
       refazer(); gravar(); redesenhar(); contarNovidades(novidades, filaAntes);
       if (estado.conflitos.length > antes) avisar('Uma ação não pôde ser feita porque outro aparelho mudou antes. Veja em Gestão, Fechar o dia.');
     }
-    jaSincronizou = true;
+    faltaBaixar = d.total > desde;
+    if (!faltaBaixar) jaSincronizou = true;
     mostrarConexao(true);
   } catch (erro) { mostrarConexao(false); }
   finally { sincronizando = false; }
-  if (conectado === true && pend.length && enviados !== pend.length) sincronizar();
+  if (conectado === true && acessoNuvem === 'ok' && ((pend.length && enviados !== pend.length) || faltaBaixar)) sincronizar();
 }
 
 // Pedido novo avisa a churrasqueira; espeto pronto avisa quem está com a comanda.
@@ -132,6 +165,7 @@ function contarNovidades(ops, filaAntes) {
 }
 
 function mostrarConexao(c) {
+  if (acessoNuvem !== 'ok') return;
   const mudou = conectado !== c; conectado = c;
   const s = $('#conexao'); s.hidden = c === true; // só aparece quando há problema
   if (mudou && (aba === 'gestao' || aba === 'conectar')) redesenhar();
@@ -168,6 +202,14 @@ const foiFiado = (v) => (v.pagos || []).some((p) => p.forma === 'Fiado');
 const resumoItens = (c) => c.itens.map((i) => i.qtd + 'x ' + esc(i.nome)).join(', ');
 const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
 const acabando = () => estado.produtos.filter((p) => p.estoque <= p.minimo);
+const telaConta = {
+  entrar: () => `<div class="entrada"><img src="icone-192.png" alt="" width="88" height="88"><h1>Espetinho</h1>
+    <form data-form="entrar"><label>E-mail<input name="email" type="email" autocomplete="username" autocapitalize="none" required></label>
+      <label>Senha<input name="senha" type="password" autocomplete="current-password" minlength="8" required></label>
+      <button class="principal grande" value="entrar">Entrar</button><button class="grande" value="criar">Criar conta</button></form></div>`,
+  semloja: () => `<div class="entrada"><img src="icone-192.png" alt="" width="88" height="88"><h1>Conta criada</h1>
+    <p>Falta liberar ${esc(Nuvem.sessao().email)} para a sua espetaria. Assim que liberarem, esta tela abre sozinha.</p><button class="grande" data-sair>Sair</button></div>`,
+};
 const seta = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg>';
 const voltarGestao = (titulo) => `<div class="topo"><button class="volta" data-aba="gestao" aria-label="Voltar para Gestão">${seta}</button><h1>${titulo}</h1></div>`;
 const formas = (lista) => `<fieldset><legend>Como vai pagar</legend><div class="formas ${lista.length === 4 ? 'quatro' : ''}">${lista.map((f, n) => `<label><input type="radio" name="forma" value="${f}" ${n ? '' : 'checked'}><span>${f}</span></label>`).join('')}</div></fieldset>`;
@@ -284,11 +326,11 @@ const telas = {
   conectar() {
     const qr = (u) => { const q = qrcode(0, 'M'); q.addData(u); q.make(); return q.createSvgTag({ scalable: true, margin: 2 }); };
     return `<div class="estreita">${voltarGestao('Conectar celular')}
-      ${conectado === true ? `<p>O que esse celular vai fazer?</p><div class="troca tres" role="group" aria-label="Função do celular">${['comanda', 'brasa', 'tudo'].map((k) => `<button data-como="${k}" aria-pressed="${k === conectarComo}">${FUNCOES[k][0]}</button>`).join('')}</div><p class="apoio">${FUNCOES[conectarComo][1]}</p>` + enderecos.map((e) => e + '-' + conectarComo.toUpperCase()).map((u) => `<div class="qr">${qr(u)}<b class="link" style="color:#12211b">${esc(u)}</b></div>`).join('') || '<div class="vazio">O computador está sem Wi-Fi.</div>' : '<div class="vazio">Sem conexão com o computador da loja.</div>'}
-      <p>Coloque o celular no mesmo Wi-Fi e aponte a câmera para o código.</p><p class="apoio">Mostre só para a equipe: quem tem este código pode ver e mudar tudo.</p></div>`;
+      ${conectado === true ? `<p>O que esse celular vai fazer?</p><div class="troca tres" role="group" aria-label="Função do celular">${['comanda', 'brasa', 'tudo'].map((k) => `<button data-como="${k}" aria-pressed="${k === conectarComo}">${FUNCOES[k][0]}</button>`).join('')}</div><p class="apoio">${FUNCOES[conectarComo][1]}</p>` + enderecos.map((e) => e + '-' + conectarComo.toUpperCase()).map((u) => `<div class="qr">${qr(u)}<b class="link" style="color:#12211b">${esc(u)}</b></div>`).join('') || '<div class="vazio">O computador está sem Wi-Fi.</div>' : `<div class="vazio">${Nuvem ? 'Sem conexão com a internet.' : 'Sem conexão com o computador da loja.'}</div>`}
+      ${Nuvem ? '<p>Aponte a câmera do celular para o código e entre com o mesmo e-mail e senha.</p><p class="apoio">Para abrir como aplicativo, use "Adicionar à tela de início" no menu do navegador.</p>' : '<p>Coloque o celular no mesmo Wi-Fi e aponte a câmera para o código.</p><p class="apoio">Mostre só para a equipe: quem tem este código pode ver e mudar tudo.</p>'}</div>`;
   },
   copia() {
-    return `<div class="estreita">${voltarGestao('Cópia dos dados')}<p>${EM_REDE ? 'Os dados ficam no computador da loja.' : 'Os dados ficam só neste aparelho.'} Guarde uma cópia toda semana.</p>
+    return `<div class="estreita">${voltarGestao('Cópia dos dados')}<p>${Nuvem ? 'Os dados ficam na internet, na sua conta.' : EM_REDE ? 'Os dados ficam no computador da loja.' : 'Os dados ficam só neste aparelho.'} Guarde uma cópia toda semana.</p>
       <p><button class="principal grande" data-baixar>Baixar cópia</button></p><h2>Restaurar</h2><label>Escolha a cópia que você baixou<input type="file" id="restaurar" accept=".json"></label>
       <h2>Apagar tudo</h2><button class="perigo" data-zerar>Começar do zero</button></div>`;
   },
@@ -318,7 +360,7 @@ const folhas = {
         <div><label class="botao">${img ? 'Trocar logo' : 'Escolher logo'}<input type="file" id="logo" accept="image/*"></label>${img ? '<button type="button" class="simples perigo" data-tirar-logo>Tirar logo</button>' : ''}</div></div>
       <div class="rodape"><button class="principal grande">Salvar</button></div></form>`];
   },
-  funcao: () => ['Função deste aparelho', `<div class="lista">${Object.entries(FUNCOES).map(([k, [nome, sub]]) => `<button data-funcao="${k}" aria-pressed="${k === funcao}"><span class="linha"><span><b>${nome}</b><small>${sub}</small></span><span class="valor">${k === funcao ? 'Em uso' : ''}</span></span></button>`).join('')}</div>`],
+  funcao: () => ['Função deste aparelho', `<div class="lista">${Object.entries(FUNCOES).map(([k, [nome, sub]]) => `<button data-funcao="${k}" aria-pressed="${k === funcao}"><span class="linha"><span><b>${nome}</b><small>${sub}</small></span><span class="valor">${k === funcao ? 'Em uso' : ''}</span></span></button>`).join('')}</div>${Nuvem ? `<p class="apoio">Conta: ${esc(Nuvem.sessao().email)}</p><button class="grande" data-sair>Sair da conta</button>` : ''}`],
   venda({ id }) {
     const v = estado.vendas[id - 1]; if (!v) return null;
     return [esc(v.nome), `<div class="itens">${v.itens.map((i) => `<div><span>${i.qtd} ${esc(i.nome)}</span><span></span><b>${rs(i.preco * i.qtd)}</b></div>`).join('')}</div>
@@ -375,6 +417,13 @@ function ajustarPagamento() {
 
 function desenhar() {
   const focoBotao = document.activeElement && document.activeElement.tagName === 'BUTTON' ? JSON.stringify(document.activeElement.dataset) : null;
+  const fora = acessoNuvem !== 'ok';
+  document.body.classList.toggle('sem-nav', fora);
+  if (fora) {
+    $('#tela').innerHTML = telaConta[acessoNuvem](); $('nav').hidden = true; $('#barra').hidden = true; $('#conexao').hidden = true; document.body.classList.remove('noite');
+    const dlg = $('#folha'); if (dlg.open) dlg.close(); document.body.append($('#aviso'));
+    return;
+  }
   const podem = { tudo: null, comanda: ['vender', 'fiado'], brasa: ['brasa'] }[funcao];
   if (podem && !podem.includes(aba)) aba = podem[0];
   document.querySelectorAll('nav button').forEach((b) => { b.hidden = b.dataset.folha ? funcao !== 'comanda' : !!podem && !podem.includes(b.dataset.aba); });
@@ -417,6 +466,10 @@ document.addEventListener('click', (ev) => {
   if (d.aba) irPara(d.aba);
   else if (d.funcao) { usarFuncao(d.funcao); atual = null; irPara(d.funcao === 'brasa' ? 'brasa' : d.funcao === 'comanda' ? 'vender' : 'gestao'); ligarSom().then(redesenhar); avisar('Este aparelho agora é: ' + FUNCOES[d.funcao][0] + '.'); }
   else if ('som' in d) ligarSom().then(() => { redesenhar(); if (somLigado()) { tocar([660, 880]); avisar('Som ligado.'); } else avisar('Este navegador não deixou ligar o som.'); });
+  else if ('sair' in d) {
+    if (pend.length) avisar('Ainda há vendas guardadas só neste aparelho. Espere a conexão voltar antes de sair.');
+    else { const k = chaveRede(); Nuvem.sair(); localStorage.removeItem(k); location.reload(); }
+  }
   else if ('tirarLogo' in d) { folha.logo = ''; redesenhar(); }
   else if (d.como) { conectarComo = d.como; desenhar(); }
   else if ('fecharFolha' in d) fecharFolha();
@@ -474,6 +527,15 @@ document.addEventListener('submit', (ev) => {
   const f = ev.target, v = Object.fromEntries(new FormData(f));
   // Só fecha a folha se deu certo; com erro, o que foi digitado continua lá.
   const guardar = (r, msg) => { if (r !== undefined) { fecharFolha(); avisar(msg(r)); } };
+  if (f.dataset.form === 'entrar') {
+    const criar = ev.submitter && ev.submitter.value === 'criar', botoes = f.querySelectorAll('button');
+    botoes.forEach((b) => { b.disabled = true; });
+    (criar ? Nuvem.criar(v.email.trim(), v.senha) : Nuvem.entrar(v.email.trim(), v.senha).then(() => true))
+      .then((entrou) => { if (entrou) location.reload(); else avisar('Conta criada. Abra seu e-mail, toque no link de confirmação e depois volte aqui para entrar.'); })
+      .catch((erro) => avisar(erro.name === 'TimeoutError' || erro instanceof TypeError ? 'Sem conexão com a internet.' : erro.message))
+      .finally(() => botoes.forEach((b) => { b.disabled = false; }));
+    return;
+  }
   const acoes = {
     abrir: () => abrirComanda(v.nome),
     pagar: () => {
@@ -504,4 +566,13 @@ LARGO.addEventListener('change', redesenhar);
 carregar();
 desenhar();
 setInterval(() => { if (aba === 'brasa' && !folha) desenhar(); }, 30000); // atualiza os minutos de espera
-if (EM_REDE) { sincronizar(); setInterval(sincronizar, 2000); addEventListener('online', sincronizar); }
+if (EM_REDE) { sincronizar(); setInterval(sincronizar, Nuvem ? 3000 : 2000); addEventListener('online', sincronizar); }
+if (Nuvem && 'serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => { /* funciona sem, só não abre desconectado */ });
+
+// A tela da churrasqueira não apaga enquanto está aberta (só na internet: o navegador exige endereço seguro).
+let telaAcesa = null;
+async function manterAcesa() {
+  if (funcao !== 'brasa' || acessoNuvem !== 'ok' || document.hidden || !navigator.wakeLock || (telaAcesa && !telaAcesa.released)) return;
+  try { telaAcesa = await navigator.wakeLock.request('screen'); } catch { /* bateria fraca ou aparelho sem suporte */ }
+}
+document.addEventListener('visibilitychange', manterAcesa); document.addEventListener('click', manterAcesa); manterAcesa();
