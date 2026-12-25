@@ -179,3 +179,7 @@ main:has(.acao) { padding-bottom: calc(172px + env(safe-area-inset-bottom)); }
   @page { margin: 3mm; } body { padding: 0; background: #fff; color: #000; } body > * { display: none !important; }
   body > #papel { display: block !important; max-width: 72mm; font: 500 12pt/1.35 Barlow, sans-serif; } #papel div { display: flex; justify-content: space-between; gap: 8px; } #papel p { margin: 0 0 6px; } #papel p:first-child { font: 700 16pt/1.1 var(--placa); } #papel p:last-child { margin-top: 10px; font-size: 9pt; }
 }
+.vazio h2 { font-size: 20px; margin: 0; }
+.extras { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; } .extras button { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+.demora { color: #a01c06; } .comparar { font-size: 17px; }
+.recado { margin: 10px 0 0; padding: 8px 12px; border-radius: 6px; background: #fff; color: #12211b; font: 700 22px/1.2 var(--placa); overflow-wrap: anywhere; }

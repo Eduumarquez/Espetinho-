@@ -178,3 +178,20 @@ test('repetir uma ação nunca mexe no estado anterior', () => {
   L.repetir(f, { id: 'd', tipo: 'pagar', a: { comanda: 1, forma: 'Pix', total: 1 }, em: 1 });
   assert.equal(JSON.stringify(e), antes); assert.equal(JSON.stringify(f), g);
 });
+
+test('rodada, troca de mesa e recado', () => {
+  const e = L.exemplo(), [a, b] = e.produtos, id = L.abrirComanda(e, 'Mesa 1'), M = 60000;
+  L.adicionar(e, id, a.id, 0); L.adicionar(e, id, b.id, 2 * M); L.adicionar(e, id, a.id, 4 * M);
+  assert.deepEqual(e.comandas[0].rodada.itens, { [a.id]: 2, [b.id]: 1 });
+  L.adicionar(e, id, b.id, 20 * M); L.adicionar(e, id, b.id, 20 * M); L.remover(e, id, 1);
+  assert.deepEqual(e.comandas[0].rodada.itens, { [b.id]: 1 });
+  const outra = L.abrirComanda(e, 'Mesa 2');
+  assert.throws(() => L.renomear(e, id, 'mesa 2'), /já tem/);
+  L.renomear(e, id, 'Mesa 9');
+  assert.equal(L.pedidosNaFila(e)[0].comanda, 'Mesa 9');
+  assert.throws(() => L.deixarRecado(e, outra, 'x'), /nada na brasa/);
+  L.deixarRecado(e, id, ' Mal passado ');
+  assert.equal(L.pedidosNaFila(e)[0].recado, 'Mal passado');
+  L.pronto(e, id);
+  assert.deepEqual(e.recados, {});
+});

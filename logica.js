@@ -8,7 +8,7 @@
   const comanda = (e, id) => e.comandas.find((c) => c.id === id) || falha('Esse pedido já foi pago ou cancelado.');
   const total = (c) => c.itens.reduce((s, i) => s + i.preco * i.qtd, 0);
 
-  const vazio = () => ({ versao: 1, produtos: [], carnes: [], comandas: [], vendas: [], perdas: [], dias: [], fila: [], conflitos: [], fiados: [], recebidos: [], taxas: {}, loja: { nome: '', logo: '', mesas: 12 }, seq: 1 });
+  const vazio = () => ({ versao: 1, produtos: [], carnes: [], comandas: [], vendas: [], perdas: [], dias: [], fila: [], conflitos: [], fiados: [], recebidos: [], taxas: {}, recados: {}, loja: { nome: '', logo: '', mesas: 12 }, seq: 1 });
 
   function exemplo() {
     const e = vazio();
@@ -66,6 +66,7 @@
     return Math.round(unitario);
   }
 
+  const RODADA = 180000;
   function abrirComanda(e, nome, novoId, em) {
     const n = e.seq++;
     const c = { id: novoId || n, nome: String(nome || '').trim() || 'Balcão ' + e.seq, itens: [], em };
@@ -80,6 +81,9 @@
     let i = c.itens.find((x) => x.produtoId === p.id && x.preco === p.preco && x.custo === p.custo);
     if (!i) c.itens.push((i = { produtoId: p.id, nome: p.nome, preco: p.preco, custo: p.custo, qtd: 0 }));
     i.qtd++; p.estoque--;
+    // Itens lançados com menos de 3 minutos entre um e outro são a mesma rodada.
+    if (!c.rodada || agora - c.rodada.em > RODADA) c.rodada = { em: agora, itens: {} };
+    c.rodada.em = Math.max(c.rodada.em, agora); c.rodada.itens[p.id] = (c.rodada.itens[p.id] || 0) + 1;
     if (p.categoria === 'Bebidas') return; // bebida não passa pela churrasqueira
     const f = e.fila.find((x) => x.comandaId === c.id && x.produtoId === p.id);
     if (f) f.qtd++;
@@ -91,6 +95,7 @@
     if (falta(c) < i.preco) falha('Parte deste pedido já foi paga. Não dá para tirar este item.');
     const p = produto(e, i.produtoId);
     i.qtd--; p.estoque++;
+    if (c.rodada && c.rodada.itens[p.id] && !--c.rodada.itens[p.id]) delete c.rodada.itens[p.id];
     if (!i.qtd) c.itens.splice(indice, 1);
     // A fila nunca pede mais do que a comanda ainda tem.
     const resta = c.itens.reduce((s, x) => s + (x.produtoId === i.produtoId ? x.qtd : 0), 0);
@@ -99,12 +104,30 @@
     e.fila = e.fila.filter((x) => x.qtd > 0);
   }
 
+  const nomeLivre = (e, nome) => !e.comandas.some((c) => c.nome.toLowerCase() === nome.toLowerCase());
+  function renomear(e, comandaId, nome) {
+    const c = comanda(e, comandaId);
+    nome = String(nome || '').trim().slice(0, 40) || falha('Escolha a mesa ou escreva o nome.');
+    if (!nomeLivre(e, nome)) falha(nome + ' já tem um pedido aberto.');
+    c.nome = nome;
+    e.fila.forEach((f) => { if (f.comandaId === c.id) f.comanda = nome; });
+  }
+
+  // Aviso para quem está assando: ponto da carne, para viagem. Some quando o pedido fica pronto.
+  function deixarRecado(e, comandaId, texto) {
+    comanda(e, comandaId);
+    texto = String(texto || '').trim().slice(0, 80);
+    if (!texto) { delete e.recados[comandaId]; return; }
+    if (!e.fila.some((f) => f.comandaId === comandaId)) falha('Este pedido não tem nada na brasa agora.');
+    e.recados[comandaId] = texto;
+  }
+
   // A fila é separada da comanda: quem paga antes continua esperando o espeto.
   function pedidosNaFila(e) {
     const pedidos = [];
     e.fila.forEach((f) => {
       let p = pedidos.find((x) => x.comandaId === f.comandaId);
-      if (!p) pedidos.push((p = { comandaId: f.comandaId, comanda: f.comanda, desde: f.desde, itens: [] }));
+      if (!p) pedidos.push((p = { comandaId: f.comandaId, comanda: f.comanda, desde: f.desde, recado: e.recados[f.comandaId] || '', itens: [] }));
       p.itens.push(f);
     });
     return pedidos.sort((a, b) => a.desde - b.desde);
@@ -122,6 +145,7 @@
   function pronto(e, comandaId) {
     if (!e.fila.some((f) => f.comandaId === comandaId)) falha('Esse pedido já saiu da fila.');
     e.fila = e.fila.filter((f) => f.comandaId !== comandaId);
+    delete e.recados[comandaId];
   }
 
   function cancelar(e, comandaId) {
@@ -130,6 +154,7 @@
     c.itens.forEach((i) => { produto(e, i.produtoId).estoque += i.qtd; });
     e.comandas = e.comandas.filter((x) => x !== c);
     e.fila = e.fila.filter((f) => f.comandaId !== c.id);
+    delete e.recados[c.id];
   }
 
   const FORMAS = ['Pix', 'Dinheiro', 'Débito', 'Crédito'];
@@ -225,7 +250,7 @@
     // Venda por venda só dos últimos 7 dias; dos outros fica o resumo. Assim cabem anos no celular.
     const antigo = e.dias.length - 8;
     if (antigo >= 0 && e.dias[antigo].detalhe) { const { detalhe, ...leve } = e.dias[antigo]; e.dias[antigo] = leve; }
-    e.vendas = []; e.perdas = []; e.recebidos = []; e.fila = []; e.conflitos = [];
+    e.vendas = []; e.perdas = []; e.recebidos = []; e.fila = []; e.conflitos = []; e.recados = {};
   }
 
   // Quem fecha de madrugada ainda está no dia anterior.
@@ -260,6 +285,7 @@
     if (!Array.isArray(e.fiados)) e.fiados = [];
     if (!Array.isArray(e.recebidos)) e.recebidos = [];
     if (!e.taxas) e.taxas = {};
+    if (!e.recados) e.recados = {};
     if (!e.loja) e.loja = vazio().loja;
     return e;
   }
@@ -290,14 +316,16 @@
     loja: (e, a) => salvarLoja(e, a),
     taxas: (e, a) => salvarTaxas(e, a),
     pronto: (e, a) => pronto(e, a.comanda),
-    refila: (e, a) => voltarParaFila(e, a.itens),
+    refila(e, a) { voltarParaFila(e, a.itens); if (a.recado) e.recados[a.itens[0].comandaId] = a.recado; },
+    renomear: (e, a) => renomear(e, a.comanda, a.nome),
+    recado: (e, a) => deixarRecado(e, a.comanda, a.texto),
     perder: (e, a, em, forca) => perder(e, a.produto, a.qtd, forca),
     fechar: (e, a, em) => fecharDia(e, a.data, em),
     tirarExemplos: (e) => tirarExemplos(e),
     zerar: (e) => { Object.assign(e, vazio()); },
     restaurar: (e, a) => { Object.assign(e, validar(JSON.parse(JSON.stringify(a.dados)))); },
   };
-  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir pedido', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar pedido', refila: 'Voltar para a brasa', pagar: 'Pagamento', quitar: 'Recebimento de fiado', taxas: 'Taxas', loja: 'Dados da espetaria', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia', tirarExemplos: 'Tirar os exemplos' };
+  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir pedido', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar pedido', refila: 'Voltar para a brasa', pagar: 'Pagamento', quitar: 'Recebimento de fiado', taxas: 'Taxas', loja: 'Dados da espetaria', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia', tirarExemplos: 'Tirar os exemplos', renomear: 'Trocar de mesa', recado: 'Recado para a brasa' };
 
   const executar = (e, op, forca) => (Object.hasOwn(OPS, op.tipo) ? OPS[op.tipo](e, op.a || {}, op.em, forca) : falha('Ação desconhecida.'));
 
@@ -317,8 +345,8 @@
     }
   }
 
-  const REGRAS = 2; // aumentar quando a mesma ação passar a dar outro resultado: os aparelhos refazem as contas
-  const api = { REGRAS, copiaLeve, sugestao, igualExemplo, tirarExemplos, FORMAS, falta, pago, saldo, receberFiado, salvarTaxas, salvarLoja, OPS, executar, repetir, vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
+  const REGRAS = 3; // aumentar quando a mesma ação passar a dar outro resultado: os aparelhos refazem as contas
+  const api = { REGRAS, RODADA, renomear, deixarRecado, semanaDoDia, copiaLeve, sugestao, igualExemplo, tirarExemplos, FORMAS, falta, pago, saldo, receberFiado, salvarTaxas, salvarLoja, OPS, executar, repetir, vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
   if (typeof module !== 'undefined') module.exports = api;
   else raiz.L = api;
 })(this);
