@@ -114,6 +114,9 @@ const opcoes = (lista, sel) => lista.map((x) => `<option value="${x.id}" ${x.id 
 const linha = (a, b, classe = '') => `<div class="linha ${classe}"><span>${a}</span><b>${b}</b></div>`;
 const hora = (em) => new Date(em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const naBrasa = (c) => estado.fila.filter((f) => f.comandaId === c.id).reduce((s, f) => s + f.qtd, 0);
+const vaiNaBrasa = (id) => (estado.produtos.find((p) => p.id === id) || {}).categoria !== 'Bebidas';
+const foiFiado = (v) => (v.pagos || []).some((p) => p.forma === 'Fiado');
+const resumoItens = (c) => c.itens.map((i) => i.qtd + 'x ' + esc(i.nome)).join(', ');
 const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
 const acabando = () => estado.produtos.filter((p) => p.estoque <= p.minimo);
 const voltarGestao = (titulo) => `<div class="topo"><h1>${titulo}</h1><button data-aba="gestao">Voltar</button></div>`;
@@ -121,6 +124,7 @@ const formas = (lista) => `<fieldset><legend>Como vai pagar</legend><div class="
 const espeto = '<svg viewBox="0 0 11 36" aria-hidden="true"><path d="M5.5 0v36" stroke="#c4cecb" stroke-width="1.5"/><g fill="#ff7a4d"><rect x="1" y="4" width="9" height="7" rx="2"/><rect x="1" y="12.500" width="9" height="7" rx="2"/><rect x="1" y="21" width="9" height="7" rx="2"/></g></svg>';
 
 const LARGO = matchMedia('(min-width: 900px)');
+let verPagas = false;
 let folha = null; // o que está aberto na folha que sobe do rodapé
 let divisao = { comanda: null, n: 1 };
 const pessoas = () => (divisao.comanda === atual ? divisao.n : 1);
@@ -128,7 +132,7 @@ const pessoas = () => (divisao.comanda === atual ? divisao.n : 1);
 // Itens, divisão e pagamento. Na folha no celular, ao lado dos produtos no computador.
 function conta(c) {
   const falta = L.falta(c), n = pessoas();
-  if (!c.itens.length) return '<p class="apoio">Toque nos produtos para começar. A conta aparece aqui.</p><button class="simples perigo" data-cancelar>Cancelar comanda</button>';
+  if (!c.itens.length) return '<p class="apoio">Toque nos produtos para começar. A conta aparece aqui.</p><button class="simples perigo" data-cancelar>Cancelar pedido</button>';
   return `<div class="itens">${c.itens.map((i, k) => `<div><span>${esc(i.nome)}<br><small>${rs(i.preco)} cada</small></span>
       <span class="passo"><button data-tirar="${k}" aria-label="Tirar um ${esc(i.nome)}">−</button><b>${i.qtd}</b><button data-add="${i.produtoId}" aria-label="Mais um ${esc(i.nome)}">+</button></span><b>${rs(i.preco * i.qtd)}</b></div>`).join('')}</div>
     ${(c.pagos || []).map((p) => linha('Já pago em ' + esc(p.forma), '− ' + rs(p.valor))).join('')}
@@ -144,21 +148,27 @@ function conta(c) {
         ${estado.fiados.length ? `<div class="rapidos">${estado.fiados.map((f) => `<button type="button" data-cliente="${esc(f.nome)}">${esc(f.nome)}</button>`).join('')}</div>` : ''}
         ${campo('WhatsApp com DDD (opcional)', 'fone', '', 'tel')}</div>
       <button class="principal grande" data-receber>Receber</button>
+      ${LARGO.matches ? '<button type="button" class="grande" data-depois>Pagar depois</button>' : ''}
     </form>
-    ${L.pago(c) ? '' : '<button class="simples perigo" data-cancelar>Cancelar comanda</button>'}`;
+    ${L.pago(c) ? '' : '<button class="simples perigo" data-cancelar>Cancelar pedido</button>'}`;
 }
 
 const telas = {
   vender() {
     const c = comandaAtual();
     if (!c) {
-      const aberto = estado.comandas.reduce((s, x) => s + L.falta(x), 0);
-      return `<div class="topo"><div><h1>Comandas</h1>${estado.comandas.length ? `<span class="apoio">${rs(aberto)} para receber</span>` : ''}</div><button class="principal" data-folha="abrir">Nova comanda</button></div>
-        ${estado.comandas.length ? `<div class="mesas">${estado.comandas.map((x) => { const q = naBrasa(x); return `<button class="mesa" data-abrir="${x.id}"><span class="placa">${esc(x.nome)}</span><small>${q ? q + ' na brasa' : x.em ? 'desde ' + hora(x.em) : ''}</small><span class="valor">${rs(L.falta(x))}</span></button>`; }).join('')}</div>`
-          : '<div class="vazio"><h3>Nenhuma mesa aberta</h3><p>Abra uma comanda para começar a vender.</p></div>'}`;
+      const aberto = estado.comandas.reduce((t, x) => t + L.falta(x), 0), pagas = estado.vendas.map((v, k) => ({ v, k })).reverse();
+      const vazio = (t, p) => `<div class="vazio"><h3>${t}</h3><p>${p}</p></div>`;
+      const situacao = (x) => { const q = naBrasa(x); return q ? q + ' na brasa' : x.itens.some((i) => vaiNaBrasa(i.produtoId)) ? 'Tudo pronto' : ''; };
+      return `<div class="topo"><h1>Pedidos</h1><button class="principal" data-folha="abrir">Novo pedido</button></div>
+        <div class="troca" role="group" aria-label="Quais pedidos mostrar"><button data-ver="pagar" aria-pressed="${!verPagas}">A pagar (${estado.comandas.length})</button><button data-ver="pagas" aria-pressed="${verPagas}">Encerrados (${pagas.length})</button></div>
+        ${verPagas ? (pagas.length ? `<div class="lista">${pagas.map(({ v, k }) => `<button data-folha="venda" data-id="${k + 1}"><span class="linha"><span><b>${esc(v.nome)}</b><small>${[(foiFiado(v) ? 'No fiado' : 'Pago') + (v.em ? ' às ' + hora(v.em) : ''), v.id && naBrasa(v) ? naBrasa(v) + ' ainda na brasa' : ''].filter(Boolean).join(', ')}</small></span><span class="valor">${rs(v.total)}</span></span></button>`).join('')}</div>` : vazio('Nenhum pedido encerrado hoje', 'Os pedidos aparecem aqui depois que você recebe ou anota no fiado.'))
+          : estado.comandas.length ? `<p class="linha"><span>Total para receber</span><b class="placa" style="font-size:24px">${rs(aberto)}</b></p><div class="mesas">${estado.comandas.map((x) => `<button class="mesa" data-abrir="${x.id}"><span class="linha cheia"><span class="placa">${esc(x.nome)}</span><small>${x.em ? hora(x.em) : ''}</small></span>
+            <span class="resumo">${resumoItens(x) || 'Sem itens ainda'}</span><span class="linha cheia fim"><span class="valor">${rs(L.falta(x))}</span><small><b>${L.pago(x) ? 'Pagou parte' : situacao(x)}</b></small></span></button>`).join('')}</div>`
+          : vazio('Nenhum pedido esperando pagamento', 'Abra um pedido. Ele fica guardado aqui até o cliente pagar.')}`;
     }
     const cats = [...new Set(estado.produtos.map((p) => p.categoria))];
-    return `<div class="topo"><h1>${esc(c.nome)}</h1><button data-voltar>Comandas</button></div>
+    return `<div class="topo"><h1>${esc(c.nome)}</h1><button data-voltar>Pedidos</button></div>
       <div class="venda"><div>${cats.map((cat, k) => `<h2 ${k ? '' : 'style="margin-top:0"'}>${esc(cat)}</h2><div class="grade">${estado.produtos.filter((p) => p.categoria === cat).map((p) => {
         const q = c.itens.reduce((s, i) => s + (i.produtoId === p.id ? i.qtd : 0), 0), k2 = c.itens.findLastIndex((i) => i.produtoId === p.id);
         return `<div class="produto ${q ? 'tem' : ''}"><button class="por" data-add="${p.id}" ${p.estoque > 0 ? '' : 'disabled'}><span>${esc(p.nome)}</span><span class="valor">${rs(p.preco)}</span>${p.estoque > p.minimo ? '' : `<small class="baixo">${p.estoque > 0 ? (p.estoque === 1 ? 'Resta 1' : 'Restam ' + p.estoque) : 'Acabou'}</small>`}</button>
@@ -170,12 +180,12 @@ const telas = {
     const total = devem.reduce((s, f) => s + L.saldo(f), 0);
     return `<div class="estreita"><div class="topo"><h1>Fiado</h1>${total ? `<span class="placa" style="font-size:26px">${rs(total)}</span>` : ''}</div>
       ${devem.length ? `<div class="lista">${devem.map((f) => `<button data-folha="fiado" data-nome="${esc(f.nome)}"><span class="linha"><span><b>${esc(f.nome)}</b><small>desde ${new Date(f.lancamentos[0].em).toLocaleDateString('pt-BR')}</small></span><span class="valor">${rs(L.saldo(f))}</span></span></button>`).join('')}</div>`
-        : '<div class="vazio"><h3>Ninguém devendo</h3><p>Para vender fiado, escolha "Fiado" na hora de receber a comanda.</p></div>'}</div>`;
+        : '<div class="vazio"><h3>Ninguém devendo</h3><p>Para vender fiado, escolha "Fiado" na hora de receber o pedido.</p></div>'}</div>`;
   },
   brasa() {
     const pedidos = L.pedidosNaFila(estado), somas = {};
     estado.fila.forEach((f) => { (somas[f.nome] ||= { qtd: 0, id: f.produtoId }).qtd += f.qtd; });
-    if (!pedidos.length) return '<div class="topo"><h1>Churrasqueira</h1></div><div class="vazio"><h3>Nada para assar</h3><p>Os pedidos aparecem aqui assim que entram na comanda.</p></div>';
+    if (!pedidos.length) return '<div class="topo"><h1>Churrasqueira</h1></div><div class="vazio"><h3>Nada para assar</h3><p>Os pedidos aparecem aqui assim que entram no pedido.</p></div>';
     const ehEspeto = (id) => (estado.produtos.find((p) => p.id === id) || {}).categoria === 'Espetos';
     return `<div class="topo"><h1>Para assar agora</h1></div>
       <div class="assar">${Object.entries(somas).map(([n, s]) => `<div class="${ehEspeto(s.id) ? '' : 'so'}"><span class="qtd">${s.qtd}</span><span class="nome">${esc(n)}</span>${ehEspeto(s.id) ? `<span class="espetos">${espeto.repeat(Math.min(s.qtd, 20))}</span>` : ''}</div>`).join('')}</div>
@@ -231,8 +241,8 @@ const telas = {
 const folhas = {
   abrir() {
     const abertas = new Set(estado.comandas.map((c) => c.nome.toLowerCase())), mesas = Array.from({ length: 12 }, (_, i) => 'Mesa ' + (i + 1)).filter((m) => !abertas.has(m.toLowerCase()));
-    return ['Nova comanda', `<div class="rapidos">${mesas.map((m) => `<button data-mesa="${m}">${m}</button>`).join('')}</div>
-      <h3 style="margin:20px 0 8px">Ou pelo nome</h3><form data-form="abrir">${campo('Nome do cliente (opcional)', 'nome', '', 'text')}<button class="principal grande">Abrir comanda</button></form>`];
+    return ['Novo pedido', `<div class="rapidos">${mesas.map((m) => `<button data-mesa="${m}">${m}</button>`).join('')}</div>
+      <h3 style="margin:20px 0 8px">Ou pelo nome</h3><form data-form="abrir">${campo('Nome do cliente (opcional)', 'nome', '', 'text')}<button class="principal grande">Abrir pedido</button></form>`];
   },
   conta() { const c = comandaAtual(); return c && !LARGO.matches ? [esc(c.nome), conta(c)] : null; },
   fiado({ nome }) {
@@ -243,6 +253,11 @@ const folhas = {
       <a class="botao" target="_blank" rel="noopener" href="https://wa.me/${fone}?text=${encodeURIComponent(texto)}">Cobrar no WhatsApp</a>
       <h3 style="margin:22px 0 10px">Receber</h3><form data-form="quitar" data-nome="${esc(f.nome)}">${formas(L.FORMAS)}${campo('Quanto pagou (R$)', 'valor', dec(L.saldo(f)))}<button class="principal grande">Receber</button></form>
       <h3 style="margin:22px 0 4px">Histórico</h3><div class="itens">${f.lancamentos.map((l) => `<div><span>${l.valor < 0 ? 'Pagou em ' : ''}${esc(l.oque)}<br><small>${new Date(l.em).toLocaleDateString('pt-BR')}</small></span><span></span><b>${rs(l.valor)}</b></div>`).join('')}</div>`];
+  },
+  venda({ id }) {
+    const v = estado.vendas[id - 1]; if (!v) return null;
+    return [esc(v.nome), `<div class="itens">${v.itens.map((i) => `<div><span>${i.qtd} ${esc(i.nome)}</span><span></span><b>${rs(i.preco * i.qtd)}</b></div>`).join('')}</div>
+      <div class="total"><span>Total</span><span>${rs(v.total)}</span></div>${(v.pagos || [{ forma: v.forma, valor: v.total }]).map((p) => linha(esc(p.forma), rs(p.valor))).join('')}`];
   },
   comprar: () => ['Comprei carne', `<form data-form="comprar">${campo('Qual carne', 'nome', '', 'text')}
     ${estado.carnes.length ? `<div class="rapidos">${estado.carnes.map((c) => `<button type="button" data-carne="${esc(c.nome)}">${esc(c.nome)}</button>`).join('')}</div>` : ''}
@@ -288,7 +303,7 @@ function desenhar() {
   const c = aba === 'vender' && comandaAtual(), gestao = ['gestao', 'estoque', 'precos', 'dia', 'conectar', 'copia'].includes(aba);
   const qtd = c ? c.itens.reduce((s, i) => s + i.qtd, 0) : 0, barra = !!c && !LARGO.matches;
   $('#barra').hidden = !barra; $('nav').hidden = barra;
-  if (barra) $('#barra').innerHTML = `<button class="principal grande" data-folha="conta"><span>${qtd ? 'Ver conta, ' + plural(qtd, 'item', 'itens') : 'Conta vazia'}</span><span>${rs(L.falta(c))}</span></button>`;
+  if (barra) $('#barra').innerHTML = qtd ? `<div class="acoes"><button class="grande" data-depois>Pagar depois</button><button class="principal grande" data-folha="conta"><span>Receber ${rs(L.falta(c))}</span><small>Ver conta, ${plural(qtd, 'item', 'itens')}</small></button></div>` : '<p class="apoio" style="text-align:center">Toque nos produtos para montar o pedido.</p>';
   document.body.classList.toggle('noite', aba === 'brasa');
 
   const dlg = $('#folha'), corpo = folha && folhas[folha.tipo](folha);
@@ -309,7 +324,7 @@ function desenhar() {
 function irPara(tela) { aba = tela; folha = null; desenhar(); scrollTo(0, 0); }
 function abrirComanda(nome) {
   const id = agir('abrir', { nome, novoId: novoId() }, nome);
-  if (id) { atual = id; irPara('vender'); }
+  if (id) { atual = id; verPagas = false; irPara('vender'); }
 }
 
 document.addEventListener('click', (ev) => {
@@ -323,12 +338,14 @@ document.addEventListener('click', (ev) => {
   else if (d.folha) { if (d.folha !== 'conta' || comandaAtual().itens.length) abrirFolha(d.folha, { nome: d.nome, id: +d.id || null }); else avisar('Toque nos produtos para começar.'); }
   else if (d.mesa) abrirComanda(d.mesa);
   else if (d.abrir) { atual = +d.abrir; desenhar(); scrollTo(0, 0); }
+  else if (d.ver) { verPagas = d.ver === 'pagas'; desenhar(); }
+  else if ('depois' in d) { const nome = nomeComanda(), v = faltaAtual(); atual = null; verPagas = false; irPara('vender'); avisar(nome + ' guardado em A pagar: ' + rs(v) + '.'); }
   else if ('voltar' in d) { atual = null; desenhar(); scrollTo(0, 0); }
   else if (d.add) agir('adicionar', { comanda: atual, produto: +d.add }, nomeComanda() + ', ' + nomeProduto(+d.add));
   else if (d.tirar) { const i = comandaAtual().itens[+d.tirar]; agir('remover', { comanda: atual, produto: i.produtoId, preco: i.preco }, nomeComanda() + ', ' + i.nome); }
   else if ('cancelar' in d) {
-    const c = comandaAtual(), acao = () => { if (agir('cancelar', { comanda: c.id }, c.nome)) { atual = null; desenhar(); avisar('Comanda cancelada.'); } };
-    if (c.itens.length) confirmar('Cancelar ' + esc(c.nome) + '?', 'Os itens voltam para o estoque e saem da churrasqueira.', 'Cancelar comanda', acao, true); else acao();
+    const c = comandaAtual(), acao = () => { if (agir('cancelar', { comanda: c.id }, c.nome)) { atual = null; desenhar(); avisar('Pedido cancelado.'); } };
+    if (c.itens.length) confirmar('Cancelar ' + esc(c.nome) + '?', 'Os itens voltam para o estoque e saem da churrasqueira.', 'Cancelar pedido', acao, true); else acao();
   }
   else if (d.pronto) {
     const itens = copiar(estado.fila.filter((f) => f.comandaId === +d.pronto)), nome = itens[0].comanda;
@@ -339,7 +356,7 @@ document.addEventListener('click', (ev) => {
   else if (d.nota) { $('[data-form=pagar] [name=recebido]').value = d.nota + ',00'; ajustarPagamento(); }
   else if (d.cliente) $('[data-form=pagar] [name=cliente]').value = d.cliente;
   else if (d.carne) $('[data-form=comprar] [name=nome]').value = d.carne;
-  else if ('fechar' in d && estado.comandas.length) avisar(plural(estado.comandas.length, 'comanda aberta', 'comandas abertas') + '. Receba ou cancele antes de fechar o dia.');
+  else if ('fechar' in d && estado.comandas.length) avisar(plural(estado.comandas.length, 'pedido ainda não foi pago', 'pedidos ainda não foram pagos') + '. Receba, passe para o fiado ou cancele antes de fechar o dia.');
   else if ('fechar' in d) confirmar('Fechar o dia?', (estado.fila.length ? 'Ainda há pedidos na churrasqueira, e fechar limpa essa fila. ' : '') + 'As vendas de hoje vão para o histórico e o dia começa do zero.', 'Fechar o dia', () => { if (agir('fechar', { data: new Date().toLocaleDateString('pt-BR') })) avisar('Dia fechado.'); });
   else if ('baixar' in d) {
     const a = document.createElement('a');
@@ -372,7 +389,7 @@ document.addEventListener('submit', (ev) => {
       if (t === undefined) return;
       const resta = faltaAtual();
       if (!resta) { atual = null; folha = null; desenhar(); scrollTo(0, 0); }
-      avisar((v.forma === 'Fiado' ? 'Anotado no fiado.' : 'Recebido.') + (t > 0 && t !== true ? ' Troco: ' + rs(t) + '.' : '') + (resta ? ' Falta ' + rs(resta) + '.' : ' ' + nome + ' fechada.'));
+      avisar((v.forma === 'Fiado' ? 'Anotado no fiado.' : 'Recebido.') + (t > 0 && t !== true ? ' Troco: ' + rs(t) + '.' : '') + (resta ? ' Falta ' + rs(resta) + '.' : ' ' + nome + ': pedido encerrado.'));
     },
     quitar: () => guardar(agir('quitar', { nome: f.dataset.nome, valor: cent(v.valor), forma: v.forma }, f.dataset.nome), () => 'Recebido de ' + f.dataset.nome + '.'),
     taxas: () => guardar(agir('taxas', { Pix: cent(v.Pix), 'Débito': cent(v['Débito']), 'Crédito': cent(v['Crédito']) }), () => 'Taxas salvas.'),

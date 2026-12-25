@@ -15,7 +15,7 @@ test('montar espetos calcula custo e baixa a carne', () => {
 test('venda, troco, perdas e fechamento', () => {
   const e = L.exemplo(), id = L.abrirComanda(e, 'Mesa 1'), p = e.produtos[0];
   L.adicionar(e, id, p.id); L.adicionar(e, id, p.id);
-  assert.throws(() => L.fecharDia(e, 'hoje'), /comandas abertas/);
+  assert.throws(() => L.fecharDia(e, 'hoje'), /sem pagamento/);
   assert.throws(() => L.pagar(e, id, 'Dinheiro', 1000), /menor/);
   assert.throws(() => L.pagar(e, id, 'Dinheiro', NaN), /menor/);
   assert.equal(L.pagar(e, id, 'Dinheiro', 2000), 400);
@@ -64,7 +64,7 @@ test('churrasqueira: fila, pagamento antecipado, retirada e dados antigos', () =
 test('excluir produto só fora de comanda aberta', () => {
   const e = L.exemplo(), p = e.produtos[0], id = L.abrirComanda(e);
   L.adicionar(e, id, p.id);
-  assert.throws(() => L.excluirProduto(e, p.id), /comanda aberta/);
+  assert.throws(() => L.excluirProduto(e, p.id), /sem pagamento/);
   L.cancelar(e, id);
   L.excluirProduto(e, p.id);
   assert.equal(e.produtos.length, 5);
