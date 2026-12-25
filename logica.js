@@ -89,7 +89,8 @@
   function remover(e, comandaId, indice) {
     const c = comanda(e, comandaId), i = c.itens[indice] || falha('Item não encontrado.');
     if (falta(c) < i.preco) falha('Parte deste pedido já foi paga. Não dá para tirar este item.');
-    i.qtd--; produto(e, i.produtoId).estoque++;
+    const p = produto(e, i.produtoId);
+    i.qtd--; p.estoque++;
     if (!i.qtd) c.itens.splice(indice, 1);
     // A fila nunca pede mais do que a comanda ainda tem.
     const resta = c.itens.reduce((s, x) => s + (x.produtoId === i.produtoId ? x.qtd : 0), 0);
@@ -215,11 +216,40 @@
       dinheiro: (porForma.Dinheiro || 0) + soma(e.recebidos.filter((r) => r.forma === 'Dinheiro'), (r) => r.valor) };
   }
 
-  function fecharDia(e, data) {
+  function fecharDia(e, data, em) {
     if (e.comandas.length) falha('Há pedidos sem pagamento. Receba ou cancele antes de fechar o dia.');
     if (!e.vendas.length && !e.perdas.length && !e.recebidos.length) falha('Não há nada para fechar.');
-    e.dias.push({ data, ...resumo(e), detalhe: { vendas: e.vendas, perdas: e.perdas, recebidos: e.recebidos } });
+    const itens = {};
+    e.vendas.forEach((v) => v.itens.forEach((i) => { itens[i.produtoId] = (itens[i.produtoId] || 0) + i.qtd; }));
+    e.dias.push({ data, em, ...resumo(e), itens, detalhe: { vendas: e.vendas, perdas: e.perdas, recebidos: e.recebidos } });
+    // Venda por venda só dos últimos 7 dias; dos outros fica o resumo. Assim cabem anos no celular.
+    const antigo = e.dias.length - 8;
+    if (antigo >= 0 && e.dias[antigo].detalhe) { const { detalhe, ...leve } = e.dias[antigo]; e.dias[antigo] = leve; }
     e.vendas = []; e.perdas = []; e.recebidos = []; e.fila = []; e.conflitos = [];
+  }
+
+  // Quem fecha de madrugada ainda está no dia anterior.
+  function semanaDoDia(d) {
+    if (d.em) return new Date(d.em - 6 * 3600000).getDay();
+    const [dia, mes, ano] = String(d.data).split('/').map(Number);
+    return new Date(ano, mes - 1, dia).getDay();
+  }
+
+  // Média dos últimos 4 dias iguais da semana (ou dos últimos 7 dias, se ainda não houver) mais 10% de folga.
+  function sugestao(e, semana) {
+    const uteis = e.dias.filter((d) => d.itens), iguais = uteis.filter((d) => semanaDoDia(d) === semana).slice(-4), base = iguais.length ? iguais : uteis.slice(-7);
+    return { dias: base.length, mesmoDia: iguais.length > 0, produtos: !base.length ? [] : e.produtos.map((p) => {
+      const media = base.reduce((s, d) => s + (d.itens[p.id] || 0), 0) / base.length;
+      return { id: p.id, nome: p.nome, categoria: p.categoria, media: Math.round(media), tem: p.estoque, faltam: Math.max(0, Math.ceil(media * 1.1 - 1e-9) - Math.max(0, p.estoque)) };
+    }) };
+  }
+
+  const igualExemplo = (p) => exemplo().produtos.some((x) => x.id === p.id && x.nome === p.nome && x.preco === p.preco && x.custo === p.custo);
+  function tirarExemplos(e) {
+    if (e.comandas.length) falha('Receba ou cancele os pedidos abertos antes.');
+    e.produtos = e.produtos.filter((p) => !igualExemplo(p));
+    const carnes = exemplo().carnes;
+    e.carnes = e.carnes.filter((c) => !carnes.some((x) => x.id === c.id && x.nome === c.nome && x.kg === c.kg && x.custoKg === c.custoKg));
   }
 
   function validar(e) {
@@ -262,25 +292,33 @@
     pronto: (e, a) => pronto(e, a.comanda),
     refila: (e, a) => voltarParaFila(e, a.itens),
     perder: (e, a, em, forca) => perder(e, a.produto, a.qtd, forca),
-    fechar: (e, a) => fecharDia(e, a.data),
+    fechar: (e, a, em) => fecharDia(e, a.data, em),
+    tirarExemplos: (e) => tirarExemplos(e),
     zerar: (e) => { Object.assign(e, vazio()); },
     restaurar: (e, a) => { Object.assign(e, validar(JSON.parse(JSON.stringify(a.dados)))); },
   };
-  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir pedido', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar pedido', refila: 'Voltar para a brasa', pagar: 'Pagamento', quitar: 'Recebimento de fiado', taxas: 'Taxas', loja: 'Dados da espetaria', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia' };
+  const NOMES = { produto: 'Editar produto', excluir: 'Excluir produto', comprar: 'Compra de carne', montar: 'Montagem de espetos', abrir: 'Abrir pedido', adicionar: 'Adicionar item', remover: 'Tirar item', cancelar: 'Cancelar pedido', refila: 'Voltar para a brasa', pagar: 'Pagamento', quitar: 'Recebimento de fiado', taxas: 'Taxas', loja: 'Dados da espetaria', perder: 'Perda', fechar: 'Fechar o dia', zerar: 'Começar do zero', restaurar: 'Restaurar cópia', tirarExemplos: 'Tirar os exemplos' };
 
   const executar = (e, op, forca) => (Object.hasOwn(OPS, op.tipo) ? OPS[op.tipo](e, op.a || {}, op.em, forca) : falha('Ação desconhecida.'));
 
+  // Copia só o que pode mudar por dentro. Dias, vendas, perdas e recebidos só ganham itens novos, nunca são editados.
+  function copiaLeve(e) {
+    const { dias, vendas, perdas, recebidos, loja, ...resto } = e;
+    return { ...JSON.parse(JSON.stringify(resto)), dias: dias.slice(), vendas: vendas.slice(), perdas: perdas.slice(), recebidos: recebidos.slice(), loja };
+  }
+
   // Repete um registro. Se não couber mais, nada muda e o caso aparece para alguém conferir.
   function repetir(e, op) {
-    const copia = JSON.parse(JSON.stringify(e));
+    const copia = copiaLeve(e);
     try { executar(copia, op, true); return copia; }
     catch (erro) {
-      if (op.tipo !== 'pronto') e.conflitos.push({ id: op.id, em: op.em, oque: NOMES[op.tipo] || 'Ação', detalhe: (op.rotulo ? op.rotulo + ': ' : '') + erro.message });
-      return e;
+      if (op.tipo === 'pronto') return e;
+      return { ...e, conflitos: [...e.conflitos, { id: op.id, em: op.em, oque: NOMES[op.tipo] || 'Ação', detalhe: (op.rotulo ? op.rotulo + ': ' : '') + erro.message }] };
     }
   }
 
-  const api = { FORMAS, falta, pago, saldo, receberFiado, salvarTaxas, salvarLoja, OPS, executar, repetir, vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
+  const REGRAS = 2; // aumentar quando a mesma ação passar a dar outro resultado: os aparelhos refazem as contas
+  const api = { REGRAS, copiaLeve, sugestao, igualExemplo, tirarExemplos, FORMAS, falta, pago, saldo, receberFiado, salvarTaxas, salvarLoja, OPS, executar, repetir, vazio, exemplo, salvarProduto, excluirProduto, pedidosNaFila, pronto, comprarCarne, montar, abrirComanda, adicionar, remover, cancelar, pagar, perder, resumo, fecharDia, total, validar };
   if (typeof module !== 'undefined') module.exports = api;
   else raiz.L = api;
 })(this);

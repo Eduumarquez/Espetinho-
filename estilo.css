@@ -171,3 +171,11 @@ main:has(.acao) { padding-bottom: calc(172px + env(safe-area-inset-bottom)); }
 .entrada { max-width: 420px; margin: 8vh auto 0; display: grid; gap: 16px; justify-items: center; text-align: center; } .entrada img { border-radius: 18px; } .entrada form { width: 100%; text-align: left; }
 #demo { display: flex; justify-content: center; align-items: center; gap: 12px; padding: 4px 12px; background: var(--mesa); color: #12211b; font-size: 15px; font-weight: 600; } #demo button { min-height: 44px; padding: 4px 14px; border-color: #12211b; background: none; color: #12211b; }
 .entrada > .simples { text-decoration: underline; text-underline-offset: 4px; }
+.chamada { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; margin-bottom: 18px; padding: 14px; border: 0; background: var(--mesa); color: var(--tinta); text-align: left; } .chamada small { display: block; color: #40380f; font-weight: 500; } .chamada .valor { font: 700 20px/1 var(--placa); }
+.dias { position: static; display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; margin: 0 0 12px; padding: 0; } .dias button { padding: 4px 0; font-size: 16px; } .dias button[aria-pressed=true] { background: var(--garrafa); color: #fff; }
+.comecar { margin-bottom: 18px; box-shadow: 0 0 0 3px var(--mesa); }
+#papel { display: none; }
+@media print {
+  @page { margin: 3mm; } body { padding: 0; background: #fff; color: #000; } body > * { display: none !important; }
+  body > #papel { display: block !important; max-width: 72mm; font: 500 12pt/1.35 Barlow, sans-serif; } #papel div { display: flex; justify-content: space-between; gap: 8px; } #papel p { margin: 0 0 6px; } #papel p:first-child { font: 700 16pt/1.1 var(--placa); } #papel p:last-child { margin-top: 10px; font-size: 9pt; }
+}

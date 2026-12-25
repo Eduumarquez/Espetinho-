@@ -146,3 +146,35 @@ test('dados da espetaria', () => {
   const antigo = L.exemplo(); delete antigo.loja;
   assert.equal(L.validar(antigo).loja.mesas, 12);
 });
+
+test('fechamento leve, sugestão de produção e exemplos', () => {
+  let e = L.exemplo(), n = 0; const p = e.produtos[0].id;
+  const op = (tipo, a, em) => { e = L.repetir(e, { id: 'x' + ++n, tipo, a, em }); };
+  const dia = (em, q) => {
+    op('produto', { ...e.produtos[0], ajuste: q }, em); op('abrir', { nome: 'M', novoId: 5000 + n }, em);
+    const c = e.comandas[0].id; for (let i = 0; i < q; i++) op('adicionar', { comanda: c, produto: p }, em);
+    op('pagar', { comanda: c, forma: 'Pix', recebido: 0, total: L.falta(e.comandas[0]) }, em); op('fechar', { data: 'd' }, em);
+  };
+  const sexta = +new Date(2026, 11, 4, 23), D = 86400000;
+  dia(sexta, 10); dia(sexta + D + 3 * 3600000, 30); // sábado, fechado às 2h de domingo
+  for (let i = 2; i < 7; i++) dia(sexta + i * D, 5);
+  dia(sexta + 7 * D, 20);
+  assert.equal(e.conflitos.length, 0);
+  let s = L.sugestao(e, 5);
+  assert.deepEqual([s.dias, s.mesmoDia, s.produtos[0].media, s.produtos[0].tem, s.produtos[0].faltam], [2, true, 15, 40, 0]);
+  s = L.sugestao({ ...e, produtos: [{ ...e.produtos[0], estoque: 3 }] }, 6);
+  assert.deepEqual([s.dias, s.produtos[0].media, s.produtos[0].faltam], [1, 30, 30]);
+  assert.deepEqual([e.dias.length, e.dias.filter((d) => d.detalhe).length, e.dias[0].itens[p]], [8, 7, 10]);
+  assert.equal(L.sugestao(L.exemplo(), 5).produtos.length, 0);
+  const x = L.exemplo(); x.produtos[1].preco = 999; L.tirarExemplos(x);
+  assert.deepEqual([x.produtos.length, x.carnes.length], [1, 0]);
+});
+
+test('repetir uma ação nunca mexe no estado anterior', () => {
+  const e = L.exemplo(), antes = JSON.stringify(e);
+  const f = L.repetir(L.repetir(e, { id: 'a', tipo: 'abrir', a: { novoId: 77 }, em: 1 }), { id: 'b', tipo: 'adicionar', a: { comanda: 77, produto: 1 }, em: 1 });
+  const g = JSON.stringify(f);
+  L.repetir(f, { id: 'c', tipo: 'pagar', a: { comanda: 77, forma: 'Pix', total: 800, recebido: 0 }, em: 1 });
+  L.repetir(f, { id: 'd', tipo: 'pagar', a: { comanda: 1, forma: 'Pix', total: 1 }, em: 1 });
+  assert.equal(JSON.stringify(e), antes); assert.equal(JSON.stringify(f), g);
+});

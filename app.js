@@ -45,8 +45,21 @@ function tocar(notas) {
 
 const copiar = (x) => JSON.parse(JSON.stringify(x));
 const novoId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
-const refazer = () => { estado = pend.reduce((e, op) => L.repetir(e, op), copiar(base)); };
-const gravar = (b = base, p = pend) => localStorage.setItem(EM_REDE ? chaveRede() : CHAVE, JSON.stringify(EM_REDE ? { versao: VERSAO, base: b, desde, loja, pend: p } : b));
+const refazer = () => { estado = pend.reduce((e, op) => L.repetir(e, op), base); };
+const gravar = (b = base, p = pend) => localStorage.setItem(EM_REDE ? chaveRede() : CHAVE, JSON.stringify(EM_REDE ? { regras: L.REGRAS, base: b, desde, loja, pend: p } : b));
+
+// Só na demonstração: três semanas inventadas para mostrar o fechamento e a sugestão de produção.
+function comHistorico(e) {
+  const forca = [0.7, 0, 0.5, 0.6, 0.8, 1.4, 1.5], venda = [38, 30, 22, 34, 15, 9];
+  for (let n = 21; n >= 1; n--) {
+    const em = new Date(); em.setDate(em.getDate() - n); em.setHours(23, 0, 0, 0);
+    const f = forca[em.getDay()]; if (!f) continue;
+    const itens = {}; let vendido = 0, custo = 0;
+    e.produtos.forEach((p, k) => { const q = Math.round(venda[k] * f * (0.9 + ((n * 7 + k * 3) % 5) / 20)); itens[p.id] = q; vendido += q * p.preco; custo += q * p.custo; });
+    e.dias.push({ data: em.toLocaleDateString('pt-BR'), em: +em, vendas: Math.round(vendido / 3500), vendido, custo, perdas: 0, taxas: 0, sobra: vendido - custo, porForma: { Pix: vendido }, fiadoRecebido: 0, dinheiro: 0, itens });
+  }
+  return e;
+}
 
 function carregar() {
   if (EM_REDE) {
@@ -59,8 +72,8 @@ function carregar() {
   }
   try {
     const salvo = localStorage.getItem(EM_REDE ? chaveRede() : CHAVE);
-    if (!salvo) base = L.exemplo();
-    else if (EM_REDE) { const s = JSON.parse(salvo); base = L.validar(s.base); desde = s.desde; pend = s.pend; loja = s.versao === VERSAO ? s.loja : null; } // versão nova: refaz tudo a partir do servidor
+    if (!salvo) base = Demo.ligada ? comHistorico(L.exemplo()) : L.exemplo();
+    else if (EM_REDE) { const s = JSON.parse(salvo); base = L.validar(s.base); desde = s.desde; pend = s.pend; loja = s.regras === L.REGRAS ? s.loja : null; } // regras novas: refaz tudo a partir do servidor
     else base = L.validar(JSON.parse(salvo));
     refazer();
   } catch (erro) {
@@ -81,7 +94,7 @@ function agir(tipo, a = {}, rotulo = '', antesDeDesenhar) {
   if (bloqueado) return avisar('Os dados salvos estão com problema. Vá em Gestão, Cópia dos dados, e restaure uma cópia.');
   try {
     const op = { id: novoId() + '-' + Math.random().toString(36).slice(2, 10), tipo, a, em: Date.now(), rotulo };
-    const teste = copiar(estado), r = L.executar(teste, op, false);
+    const teste = L.copiaLeve(estado), r = L.executar(teste, op, false);
     if (EM_REDE) { gravar(base, [...pend, op]); pend.push(op); refazer(); }
     else { gravar(teste); base = teste; estado = teste; }
     if (antesDeDesenhar) antesDeDesenhar();
@@ -217,6 +230,8 @@ const formas = (lista) => `<fieldset><legend>Como vai pagar</legend><div class="
 const espeto = '<svg viewBox="0 0 11 36" aria-hidden="true"><path d="M5.5 0v36" stroke="#c4cecb" stroke-width="1.5"/><g fill="#ff7a4d"><rect x="1" y="4" width="9" height="7" rx="2"/><rect x="1" y="12.500" width="9" height="7" rx="2"/><rect x="1" y="21" width="9" height="7" rx="2"/></g></svg>';
 
 const LARGO = matchMedia('(min-width: 900px)');
+let semanaVista = null;
+const SEMANA = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado'];
 let verPagas = false, conectarComo = 'comanda';
 let folha = null; // o que está aberto na folha que sobe do rodapé
 let parteAberta = false; // mostra os campos de dividir ou pagar parte
@@ -241,6 +256,7 @@ function conta(c) {
     ${parte ? '' : '<button type="button" class="simples" data-parte>Dividir a conta ou pagar só uma parte</button>'}
     <div class="parte" ${parte ? '' : 'hidden'}><div class="linha"><b>Dividir entre</b><span class="passo"><button type="button" data-pessoas="${n - 1}" ${n < 2 ? 'disabled' : ''} aria-label="Menos uma pessoa">−</button><b>${n}</b><button type="button" data-pessoas="${n + 1}" aria-label="Mais uma pessoa">+</button></span></div>
       ${campo(n > 1 ? 'Parte desta pessoa (R$)' : 'Valor a pagar agora (R$)', 'valor', dec(Math.ceil(falta / n)))}</div>
+    <button type="button" class="simples" data-papel="conta">Imprimir a conta</button>
     ${L.pago(c) ? '' : '<button type="button" class="simples perigo" data-cancelar>Cancelar pedido</button>'}
     <div class="rodape">${LARGO.matches ? '<button type="button" class="grande" data-depois>Pagar depois</button>' : ''}<button class="principal grande" data-receber>Receber</button></div>
   </form>`;
@@ -293,7 +309,10 @@ const telas = {
   gestao() {
     const lj = estado.loja;
     const r = L.resumo(estado), a = acabando().length, item = (alvo, nome, sub, valor = '') => `<button data-aba="${alvo}"><span class="linha"><span><b>${nome}</b><small>${sub}</small></span><span class="valor">${valor}</span></span></button>`;
+    const passos = Demo.ligada ? [] : [[lj.nome, 'Colocar o nome e as mesas', 'data-folha="loja"'], [estado.produtos.length && !estado.produtos.some(L.igualExemplo), 'Cadastrar os seus produtos', 'data-aba="precos"'], [Object.keys(estado.taxas).length, 'Informar as taxas da maquininha', 'data-folha="taxas"']];
+    const falta = passos.filter((p) => !p[0]);
     return `<div class="estreita"><div class="topo"><h1>Gestão</h1></div>
+      ${falta.length ? `<div class="lista comecar"><h3>Para começar a usar</h3>${falta.map((p) => `<button ${p[2]}><span class="linha"><b>${p[1]}</b><span class="valor">Fazer</span></span></button>`).join('')}</div>` : ''}
       <div class="lista">${item('dia', 'Fechar o dia', estado.conflitos.length ? `<span class="baixo">${plural(estado.conflitos.length, 'caso', 'casos')} para conferir</span>` : plural(r.vendas, 'venda', 'vendas') + ' hoje', rs(r.vendido))}
       ${item('estoque', 'Estoque', a ? `<span class="baixo">${plural(a, 'produto acabando', 'produtos acabando')}</span>` : 'Tudo em ordem')}
       ${item('precos', 'Preços e taxas', plural(estado.produtos.length, 'produto', 'produtos'))}
@@ -305,11 +324,21 @@ const telas = {
   estoque() {
     return `<div class="estreita">${voltarGestao('Estoque')}
       <div class="acao tres-acoes"><button data-folha="perda">Registrar perda</button><button data-folha="comprar">Comprei carne</button><button class="principal" data-folha="montar">Montei espetos</button></div>
-      <h2 style="margin-top:0">Pronto para vender</h2><div class="lista">${estado.produtos.slice().sort((a, b) => (b.estoque <= b.minimo) - (a.estoque <= a.minimo)).map((p) => `<div class="linha"><span>${esc(p.nome)}${p.estoque <= p.minimo ? `<br><small class="baixo">${p.estoque > 0 ? 'Acabando' : 'Acabou'}</small>` : ''}</span><span class="valor">${p.estoque}</span></div>`).join('') || '<p>Sem produtos. Cadastre em Preços e taxas.</p>'}</div>
+      <button class="chamada" data-aba="producao"><span><b>Quanto montar</b><small>Sugestão pelas vendas de cada dia da semana</small></span><span class="valor">Ver</span></button>
+      <h2>Pronto para vender</h2><div class="lista">${estado.produtos.slice().sort((a, b) => (b.estoque <= b.minimo) - (a.estoque <= a.minimo)).map((p) => `<div class="linha"><span>${esc(p.nome)}${p.estoque <= p.minimo ? `<br><small class="baixo">${p.estoque > 0 ? 'Acabando' : 'Acabou'}</small>` : ''}</span><span class="valor">${p.estoque}</span></div>`).join('') || '<p>Sem produtos. Cadastre em Preços e taxas.</p>'}</div>
       <h2>Carne crua</h2><div class="lista">${estado.carnes.map((c) => `<div class="linha"><span>${esc(c.nome)}<br><small>${rs(c.custoKg)} o quilo</small></span><span class="valor">${c.kg.toLocaleString('pt-BR')} kg</span></div>`).join('') || '<p>Nenhuma compra registrada.</p>'}</div></div>`;
   },
+  producao() {
+    const s = semanaVista ?? new Date(Date.now() + 18 * 3600000).getDay(), g = L.sugestao(estado, s), monta = g.produtos.filter((p) => p.media || p.faltam).sort((a, b) => b.faltam - a.faltam);
+    return `<div class="estreita"><div class="topo"><button class="volta" data-aba="estoque" aria-label="Voltar para Estoque">${seta}</button><h1>Quanto montar</h1></div>
+      <div class="atalhos dias">${SEMANA.map((n, k) => `<button data-semana="${k}" aria-pressed="${k === s}" aria-label="${n}">${n.slice(0, 3)}</button>`).join('')}</div>
+      ${monta.length ? `<p class="apoio">${g.mesmoDia ? `Pela média de ${g.dias === 1 ? 'um dia' : g.dias + ' dias'} de ${SEMANA[s].toLowerCase()}` : `Ainda sem ${SEMANA[s].toLowerCase()} no histórico. Pela média ${g.dias === 1 ? 'do último dia' : 'dos últimos ' + g.dias + ' dias'}`}, com 10% de folga.</p>
+        <div class="lista">${monta.map((p) => `<div class="linha"><span><b>${esc(p.nome)}</b><br><small>Vende ${p.media}, tem ${Math.max(0, p.tem)}</small></span><span class="valor">${p.faltam ? (p.categoria === 'Espetos' ? 'Montar ' : 'Repor ') + p.faltam : 'Já tem'}</span></div>`).join('')}</div>
+        <p class="apoio">Se um produto acabou cedo nesses dias, a procura era maior do que a conta mostra. Monte um pouco mais.</p>`
+        : '<div class="vazio"><h3>Ainda sem histórico</h3><p>A sugestão aparece depois do primeiro dia fechado e melhora a cada semana.</p></div>'}</div>`;
+  },
   precos() {
-    return `<div class="estreita">${voltarGestao('Preços e taxas')}<div class="acao"><button class="principal grande" data-folha="produto">Novo produto</button></div>
+    return `<div class="estreita">${voltarGestao('Preços e taxas')}${estado.produtos.some(L.igualExemplo) && !Demo.ligada ? '<button class="chamada" data-tirar-exemplos><span><b>Estes produtos são de exemplo</b><small>Tire todos e cadastre os seus, ou toque em cada um para adaptar</small></span><span class="valor">Tirar</span></button>' : ''}<div class="acao"><button class="principal grande" data-folha="produto">Novo produto</button></div>
       <h2 style="margin-top:0">Produtos</h2><div class="lista">${estado.produtos.map((x) => { const s = x.preco - x.custo; return `<button data-folha="produto" data-id="${x.id}"><span class="linha"><span><b>${esc(x.nome)}</b><small class="${s <= 0 ? 'baixo' : ''}">Custa ${rs(x.custo)}, sobra ${rs(s)}</small></span><span class="valor">${rs(x.preco)}</span></span></button>`; }).join('') || '<p>Nenhum produto ainda.</p>'}</div>
       <p class="apoio">A sobra ainda não desconta aluguel, ajudante e taxa da maquininha.</p>
       <h2>Taxas da maquininha</h2><div class="lista"><button data-folha="taxas"><span class="linha"><span>${['Pix', 'Débito', 'Crédito'].map((k) => k + ' ' + dec(estado.taxas[k] || 0) + '%').join(', ')}</span><b style="font-size:17px">Mudar</b></span></button></div></div>`;
@@ -365,7 +394,8 @@ const folhas = {
   venda({ id }) {
     const v = estado.vendas[id - 1]; if (!v) return null;
     return [esc(v.nome), `<div class="itens">${v.itens.map((i) => `<div><span>${i.qtd} ${esc(i.nome)}</span><span></span><b>${rs(i.preco * i.qtd)}</b></div>`).join('')}</div>
-      <div class="total"><span>Total</span><span>${rs(v.total)}</span></div>${(v.pagos || [{ forma: v.forma, valor: v.total }]).map((p) => linha(esc(p.forma), rs(p.valor))).join('')}`];
+      <div class="total"><span>Total</span><span>${rs(v.total)}</span></div>${(v.pagos || [{ forma: v.forma, valor: v.total }]).map((p) => linha(esc(p.forma), rs(p.valor))).join('')}
+      <div class="rodape"><button data-zap="${id}">Enviar no WhatsApp</button><button data-papel="${id}">Imprimir</button></div>`];
   },
   comprar: () => ['Comprei carne', `<form data-form="comprar">${campo('Qual carne', 'nome', '', 'text')}
     ${estado.carnes.length ? `<div class="rapidos">${estado.carnes.map((c) => `<button type="button" data-carne="${esc(c.nome)}">${esc(c.nome)}</button>`).join('')}</div>` : ''}
@@ -402,6 +432,13 @@ async function reduzirImagem(arquivo) {
     return c.toDataURL('image/png');
   } finally { URL.revokeObjectURL(url); }
 }
+// Linhas da conta, para imprimir ou mandar por mensagem. Não é nota fiscal, e diz isso.
+function conteudoConta(qual) {
+  const v = qual === 'conta' ? comandaAtual() : estado.vendas[+qual - 1], pagos = v.pagos || (v.forma ? [{ forma: v.forma, valor: v.total }] : []);
+  return [estado.loja.nome || 'Espetinho', v.nome + ', ' + new Date(v.em || Date.now()).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }),
+    ...v.itens.map((i) => [i.qtd + 'x ' + i.nome, rs(i.preco * i.qtd)]), ['Total', rs(L.total(v))], ...pagos.map((p) => [p.forma, rs(p.valor)]),
+    ...(qual === 'conta' && pagos.length ? [['Falta', rs(L.falta(v))]] : []), 'Não é documento fiscal'];
+}
 const abrirFolha = (tipo, dados = {}) => { folha = { tipo, ...dados }; desenhar(); $('#folha').scrollTop = 0; };
 const fecharFolha = () => { folha = null; desenhar(); };
 const confirmar = (titulo, texto, botao, acao, perigo = false) => abrirFolha('confirmar', { titulo, texto, botao, acao, perigo });
@@ -430,7 +467,7 @@ function desenhar() {
   document.querySelectorAll('nav button').forEach((b) => { b.hidden = b.dataset.folha ? funcao !== 'comanda' : !!podem && !podem.includes(b.dataset.aba); });
   document.body.classList.toggle('sem-nav', funcao === 'brasa');
   $('#tela').innerHTML = telas[aba]();
-  const c = aba === 'vender' && comandaAtual(), gestao = ['gestao', 'estoque', 'precos', 'dia', 'conectar', 'copia'].includes(aba);
+  const c = aba === 'vender' && comandaAtual(), gestao = ['gestao', 'estoque', 'producao', 'precos', 'dia', 'conectar', 'copia'].includes(aba);
   const qtd = c ? c.itens.reduce((s, i) => s + i.qtd, 0) : 0, barra = !!c && !LARGO.matches;
   $('#barra').hidden = !barra; $('nav').hidden = barra || funcao === 'brasa';
   if (barra) $('#barra').innerHTML = qtd ? `<div class="acoes"><button class="grande" data-depois>Pagar depois</button><button class="principal grande" data-folha="conta"><span>Receber ${rs(L.falta(c))}</span><small>Ver conta, ${plural(qtd, 'item', 'itens')}</small></button></div>` : '<p class="apoio" style="text-align:center">Toque nos produtos para montar o pedido.</p>';
@@ -468,6 +505,10 @@ document.addEventListener('click', (ev) => {
   else if (d.funcao) { usarFuncao(d.funcao); atual = null; irPara(d.funcao === 'brasa' ? 'brasa' : d.funcao === 'comanda' ? 'vender' : 'gestao'); ligarSom().then(redesenhar); avisar('Este aparelho agora é: ' + FUNCOES[d.funcao][0] + '.'); }
   else if ('som' in d) ligarSom().then(() => { redesenhar(); if (somLigado()) { tocar([660, 880]); avisar('Som ligado.'); } else avisar('Este navegador não deixou ligar o som.'); });
   else if (d.demo) Demo[d.demo]();
+  else if (d.semana) { semanaVista = +d.semana; desenhar(); }
+  else if ('tirarExemplos' in d) confirmar('Tirar os produtos de exemplo?', 'Os que você já mudou continuam. Depois, cadastre os seus.', 'Tirar exemplos', () => { if (agir('tirarExemplos')) avisar('Exemplos retirados. Agora cadastre os seus produtos.'); });
+  else if (d.papel) { $('#papel').innerHTML = conteudoConta(d.papel).map((l) => (Array.isArray(l) ? `<div><span>${esc(l[0])}</span><span>${esc(l[1])}</span></div>` : `<p>${esc(l)}</p>`)).join(''); print(); }
+  else if (d.zap) window.open('https://wa.me/?text=' + encodeURIComponent(conteudoConta(d.zap).map((l) => (Array.isArray(l) ? l.join(': ') : l)).join('\n')), '_blank', 'noopener');
   else if ('sair' in d) {
     if (pend.length) avisar('Ainda há vendas guardadas só neste aparelho. Espere a conexão voltar antes de sair.');
     else { const k = chaveRede(); Nuvem.sair(); localStorage.removeItem(k); location.reload(); }
