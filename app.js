@@ -13,6 +13,7 @@ let estado, aba = 'vender', atual = null, bloqueado = false;
 const EM_REDE = location.protocol.startsWith('http') && !Demo.ligada;
 const chaveRede = () => (Nuvem ? 'espetinho-nuvem-' + Nuvem.sessao().usuario : 'espetinho-rede-v1');
 let acessoNuvem = 'ok'; // na internet: 'entrar', 'semloja' ou 'ok'
+const NOME = $('meta[name=marca]').content; // nome da casa enquanto ninguém mudar em Minha espetaria
 const VERSAO = $('meta[name=versao]').content;
 let base, desde = 0, loja = null, pend = [], acesso = '', conectado = null, enderecos = [], sincronizando = false, jaSincronizou = false;
 
@@ -66,7 +67,7 @@ function noiteEmAndamento(e) {
   const agora = Date.now(), M = 60000; let n = 0;
   const op = (tipo, a, min) => L.executar(e, { id: 'demo' + ++n, tipo, a, em: agora - min * M }, true);
   const mesa = (nome, itens, min) => { const id = 9000 + ++n; op('abrir', { nome, novoId: id }, min); itens.forEach(([p, q]) => { for (let k = 0; k < q; k++) op('adicionar', { comanda: id, produto: e.produtos[p].id }, min); }); return id; };
-  op('loja', { nome: 'Sua Espetaria', mesas: 12 }, 90); op('taxas', { Pix: 0, 'Débito': 150, 'Crédito': 350 }, 90);
+  op('loja', { nome: NOME, mesas: 12 }, 90); op('taxas', { Pix: 0, 'Débito': 150, 'Crédito': 350 }, 90);
   const paga = mesa('Mesa 1', [[0, 3], [1, 2], [3, 2]], 70); op('pronto', { comanda: paga }, 60); op('pagar', { comanda: paga, forma: 'Crédito', recebido: 0, total: 5000 }, 30);
   const quatro = mesa('Mesa 4', [[0, 3], [1, 1], [3, 2]], 40); op('pronto', { comanda: quatro }, 28);
   const sete = mesa('Mesa 7', [[0, 2], [2, 2], [5, 1]], 17); op('recado', { comanda: sete, texto: 'Bem passado' }, 17);
@@ -238,7 +239,7 @@ const linha = (a, b, classe = '') => `<div class="linha ${classe}"><span>${a}</s
 const hora = (em) => new Date(em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const naBrasa = (c) => estado.fila.filter((f) => f.comandaId === c.id).reduce((s, f) => s + f.qtd, 0);
 const logo = () => (estado.loja.logo ? `<img src="${esc(estado.loja.logo)}" alt="">` : '');
-const marca = () => (estado.loja.nome || estado.loja.logo ? `<div class="marca">${logo()}<span class="placa">${esc(estado.loja.nome)}</span></div>` : '');
+const marca = () => `<div class="marca">${logo()}<span class="placa">${esc(estado.loja.nome || NOME)}</span></div>`;
 const esperando = (c) => { const d = estado.fila.filter((f) => f.comandaId === c.id).map((f) => f.desde); return d.length ? Math.floor((Date.now() - Math.min(...d)) / 60000) : 0; };
 const vaiNaBrasa = (id) => (estado.produtos.find((p) => p.id === id) || {}).categoria !== 'Bebidas';
 const foiFiado = (v) => (v.pagos || []).some((p) => p.forma === 'Fiado');
@@ -246,7 +247,7 @@ const resumoItens = (c) => c.itens.map((i) => i.qtd + 'x ' + esc(i.nome)).join('
 const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
 const acabando = () => estado.produtos.filter((p) => p.estoque <= p.minimo);
 const telaConta = {
-  entrar: () => `<div class="entrada"><img src="icone-192.png" alt="" width="88" height="88"><h1>Espetinho</h1>
+  entrar: () => `<div class="entrada"><img src="icone-192.png" alt="" width="88" height="88"><h1>${esc(NOME)}</h1>
     <form data-form="entrar"><label>E-mail<input name="email" type="email" autocomplete="username" autocapitalize="none" required></label>
       <label>Senha<input name="senha" type="password" autocomplete="current-password" minlength="8" required></label>
       <button class="principal grande" value="entrar">Entrar</button><button class="grande" value="criar">Criar conta</button></form>
@@ -437,7 +438,7 @@ const folhas = {
   fiado({ nome }) {
     const f = estado.fiados.find((x) => x.nome === nome); if (!f || !L.saldo(f)) return null;
     const fone = f.fone.length === 10 || f.fone.length === 11 ? '55' + f.fone : f.fone;
-    const texto = `Oi, ${f.nome}! Tudo bem? Passando para lembrar do seu fiado${estado.loja.nome ? ' (' + estado.loja.nome + ')' : ' no espetinho'}: ${rs(L.saldo(f))}. Quando puder acertar, me avisa por aqui. Obrigado!`;
+    const texto = `Oi, ${f.nome}! Tudo bem? Passando para lembrar do seu fiado${' no ' + (estado.loja.nome || NOME)}: ${rs(L.saldo(f))}. Quando puder acertar, me avisa por aqui. Obrigado!`;
     return [esc(f.nome), `<div class="total" style="margin-top:4px"><span>Deve</span><span>${rs(L.saldo(f))}</span></div>
       <a class="botao" target="_blank" rel="noopener" href="https://wa.me/${fone}?text=${encodeURIComponent(texto)}">Cobrar no WhatsApp</a>
       <h3 style="margin:22px 0 10px">Receber</h3><form data-form="quitar" data-nome="${esc(f.nome)}">${formas(L.FORMAS)}${campo('Quanto pagou (R$)', 'valor', dec(L.saldo(f)))}<div class="rodape"><button class="principal grande">Receber</button></div></form>
@@ -445,7 +446,7 @@ const folhas = {
   },
   loja() {
     const l = estado.loja, img = folha.logo === undefined ? l.logo : folha.logo;
-    return ['Minha espetaria', `<form data-form="loja">${campo('Nome da espetaria', 'nome', l.nome, 'text')}
+    return ['Minha espetaria', `<form data-form="loja">${campo('Nome da espetaria', 'nome', l.nome || NOME, 'text')}
       ${campo('Quantas mesas (0 se não usa mesa)', 'mesas', l.mesas, 'numeric')}
       <div class="escolher-logo">${img ? `<img src="${esc(img)}" alt="Logo escolhido">` : '<span class="sem-logo">Sem logo</span>'}
         <div><label class="botao">${img ? 'Trocar logo' : 'Escolher logo'}<input type="file" id="logo" accept="image/*"></label>${img ? '<button type="button" class="simples perigo" data-tirar-logo>Tirar logo</button>' : ''}</div></div>
@@ -496,7 +497,7 @@ async function reduzirImagem(arquivo) {
 // Linhas da conta, para imprimir ou mandar por mensagem. Não é nota fiscal, e diz isso.
 function conteudoConta(qual) {
   const v = qual === 'conta' ? comandaAtual() : estado.vendas[+qual - 1], pagos = v.pagos || (v.forma ? [{ forma: v.forma, valor: v.total }] : []);
-  return [estado.loja.nome || 'Espetinho', v.nome + ', ' + new Date(v.em || Date.now()).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }),
+  return [estado.loja.nome || NOME, v.nome + ', ' + new Date(v.em || Date.now()).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }),
     ...v.itens.map((i) => [i.qtd + 'x ' + i.nome, rs(i.preco * i.qtd)]), ['Total', rs(L.total(v))], ...pagos.map((p) => [p.forma, rs(p.valor)]),
     ...(qual === 'conta' && pagos.length ? [['Falta', rs(L.falta(v))]] : []), 'Não é documento fiscal'];
 }
@@ -533,7 +534,7 @@ function desenhar() {
   $('#barra').hidden = !barra; $('nav').hidden = barra || funcao === 'brasa';
   if (barra) trocar('#barra', qtd ? `<div class="acoes"><button class="grande" data-depois>Pagar depois</button><button class="principal grande" data-folha="conta"><span>Receber ${rs(L.falta(c))}</span><small>Ver conta, ${plural(qtd, 'item', 'itens')}</small></button></div>` : '<p class="apoio" style="text-align:center">Toque nos produtos para montar o pedido.</p>');
   document.body.classList.toggle('noite', aba === 'brasa');
-  document.title = estado.loja.nome || 'Espetinho';
+  document.title = estado.loja.nome || NOME;
   const icone = $('link[rel=icon]'), img = estado.loja.logo || 'data:,'; if (icone.getAttribute('href') !== img) icone.href = img;
 
   const dlg = $('#folha'), corpo = folha && folhas[folha.tipo](folha);
