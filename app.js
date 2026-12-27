@@ -238,7 +238,7 @@ const opcoes = (lista, sel) => lista.map((x) => `<option value="${x.id}" ${x.id 
 const linha = (a, b, classe = '') => `<div class="linha ${classe}"><span>${a}</span><b>${b}</b></div>`;
 const hora = (em) => new Date(em).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const naBrasa = (c) => estado.fila.filter((f) => f.comandaId === c.id).reduce((s, f) => s + f.qtd, 0);
-const logo = () => (estado.loja.logo ? `<img src="${esc(estado.loja.logo)}" alt="">` : '');
+const logo = () => `<img src="${esc(estado.loja.logo || 'logo.webp')}" alt="">`;
 const marca = () => `<div class="marca">${logo()}<span class="placa">${esc(estado.loja.nome || NOME)}</span></div>`;
 const esperando = (c) => { const d = estado.fila.filter((f) => f.comandaId === c.id).map((f) => f.desde); return d.length ? Math.floor((Date.now() - Math.min(...d)) / 60000) : 0; };
 const vaiNaBrasa = (id) => (estado.produtos.find((p) => p.id === id) || {}).categoria !== 'Bebidas';
@@ -247,12 +247,12 @@ const resumoItens = (c) => c.itens.map((i) => i.qtd + 'x ' + esc(i.nome)).join('
 const plural = (n, um, varios) => n + ' ' + (n === 1 ? um : varios);
 const acabando = () => estado.produtos.filter((p) => p.estoque <= p.minimo);
 const telaConta = {
-  entrar: () => `<div class="entrada"><img src="icone-192.png" alt="" width="88" height="88"><h1>${esc(NOME)}</h1>
+  entrar: () => `<div class="entrada"><img src="logo.webp" alt="" width="640" height="640"><h1>${esc(NOME)}</h1>
     <form data-form="entrar"><label>E-mail<input name="email" type="email" autocomplete="username" autocapitalize="none" required></label>
       <label>Senha<input name="senha" type="password" autocomplete="current-password" minlength="8" required></label>
       <button class="principal grande" value="entrar">Entrar</button><button class="grande" value="criar">Criar conta</button></form>
     <button class="simples" data-demo="ligar">Ver demonstração sem conta</button></div>`,
-  semloja: () => `<div class="entrada"><img src="icone-192.png" alt="" width="88" height="88"><h1>Conta criada</h1>
+  semloja: () => `<div class="entrada"><img src="logo.webp" alt="" width="640" height="640"><h1 class="aberto">Conta criada</h1>
     <p>Falta liberar ${esc(Nuvem.sessao().email)} para a sua espetaria. Assim que liberarem, esta tela abre sozinha.</p><button class="grande" data-sair>Sair</button></div>`,
 };
 const seta = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4 7 12l8 8"/></svg>';
@@ -402,7 +402,7 @@ const telas = {
   conectar() {
     const qr = (u) => { const q = qrcode(0, 'M'); q.addData(u); q.make(); return q.createSvgTag({ scalable: true, margin: 2 }); };
     return `<div class="estreita">${voltarGestao('Conectar celular')}
-      ${conectado === true ? `<p>O que esse celular vai fazer?</p><div class="troca tres" role="group" aria-label="Função do celular">${['comanda', 'brasa', 'tudo'].map((k) => `<button data-como="${k}" aria-pressed="${k === conectarComo}">${FUNCOES[k][0]}</button>`).join('')}</div><p class="apoio">${FUNCOES[conectarComo][1]}</p>` + enderecos.map((e) => e + '-' + conectarComo.toUpperCase()).map((u) => `<div class="qr">${qr(u)}<b class="link" style="color:#12211b">${esc(u)}</b></div>`).join('') || '<div class="vazio">O computador está sem Wi-Fi.</div>' : `<div class="vazio">${Nuvem ? 'Sem conexão com a internet.' : 'Sem conexão com o computador da loja.'}</div>`}
+      ${conectado === true ? `<p>O que esse celular vai fazer?</p><div class="troca tres" role="group" aria-label="Função do celular">${['comanda', 'brasa', 'tudo'].map((k) => `<button data-como="${k}" aria-pressed="${k === conectarComo}">${FUNCOES[k][0]}</button>`).join('')}</div><p class="apoio">${FUNCOES[conectarComo][1]}</p>` + enderecos.map((e) => e + '-' + conectarComo.toUpperCase()).map((u) => `<div class="qr">${qr(u)}<b class="link" style="color:#1c130d">${esc(u)}</b></div>`).join('') || '<div class="vazio">O computador está sem Wi-Fi.</div>' : `<div class="vazio">${Nuvem ? 'Sem conexão com a internet.' : 'Sem conexão com o computador da loja.'}</div>`}
       ${Nuvem ? '<p>Aponte a câmera do celular para o código e entre com o mesmo e-mail e senha.</p><p class="apoio">Para abrir como aplicativo, use "Adicionar à tela de início" no menu do navegador.</p>' : '<p>Coloque o celular no mesmo Wi-Fi e aponte a câmera para o código.</p><p class="apoio">Mostre só para a equipe: quem tem este código pode ver e mudar tudo.</p>'}</div>`;
   },
   copia() {
@@ -445,11 +445,11 @@ const folhas = {
       <h3 style="margin:22px 0 4px">Histórico</h3><div class="itens">${f.lancamentos.map((l) => `<div><span>${l.valor < 0 ? 'Pagou em ' : ''}${esc(l.oque)}<br><small>${new Date(l.em).toLocaleDateString('pt-BR')}</small></span><span></span><b>${rs(l.valor)}</b></div>`).join('')}</div>`];
   },
   loja() {
-    const l = estado.loja, img = folha.logo === undefined ? l.logo : folha.logo;
+    const l = estado.loja, img = (folha.logo === undefined ? l.logo : folha.logo) || 'logo.webp', proprio = img !== 'logo.webp';
     return ['Minha espetaria', `<form data-form="loja">${campo('Nome da espetaria', 'nome', l.nome || NOME, 'text')}
       ${campo('Quantas mesas (0 se não usa mesa)', 'mesas', l.mesas, 'numeric')}
       <div class="escolher-logo">${img ? `<img src="${esc(img)}" alt="Logo escolhido">` : '<span class="sem-logo">Sem logo</span>'}
-        <div><label class="botao">${img ? 'Trocar logo' : 'Escolher logo'}<input type="file" id="logo" accept="image/*"></label>${img ? '<button type="button" class="simples perigo" data-tirar-logo>Tirar logo</button>' : ''}</div></div>
+        <div><label class="botao">${img ? 'Trocar logo' : 'Escolher logo'}<input type="file" id="logo" accept="image/*"></label>${proprio ? '<button type="button" class="simples perigo" data-tirar-logo>Voltar ao logo da casa</button>' : ''}</div></div>
       <div class="rodape"><button class="principal grande">Salvar</button></div></form>`];
   },
   funcao: () => ['Função deste aparelho', `<div class="lista">${Object.entries(FUNCOES).map(([k, [nome, sub]]) => `<button data-funcao="${k}" aria-pressed="${k === funcao}"><span class="linha"><span><b>${nome}</b><small>${sub}</small></span><span class="valor">${k === funcao ? 'Em uso' : ''}</span></span></button>`).join('')}</div>${Nuvem ? `<p class="apoio">Conta: ${esc(Nuvem.sessao().email)}</p><button class="grande" data-sair>Sair da conta</button>` : ''}`],
@@ -518,9 +518,9 @@ function ajustarPagamento() {
 function desenhar() {
   const focoBotao = document.activeElement && document.activeElement.tagName === 'BUTTON' ? JSON.stringify(document.activeElement.dataset) : null;
   const fora = acessoNuvem !== 'ok';
-  document.body.classList.toggle('sem-nav', fora);
+  document.body.classList.toggle('sem-nav', fora); document.body.classList.toggle('fora', fora);
   if (fora) {
-    trocar('#tela', telaConta[acessoNuvem]()); $('nav').hidden = true; $('#barra').hidden = true; $('#conexao').hidden = true; document.body.classList.remove('noite');
+    trocar('#tela', telaConta[acessoNuvem]()); $('nav').hidden = true; $('#barra').hidden = true; $('#conexao').hidden = true; document.body.classList.add('noite');
     const dlg = $('#folha'); if (dlg.open) dlg.close(); document.body.append($('#aviso'));
     return;
   }
@@ -535,7 +535,7 @@ function desenhar() {
   if (barra) trocar('#barra', qtd ? `<div class="acoes"><button class="grande" data-depois>Pagar depois</button><button class="principal grande" data-folha="conta"><span>Receber ${rs(L.falta(c))}</span><small>Ver conta, ${plural(qtd, 'item', 'itens')}</small></button></div>` : '<p class="apoio" style="text-align:center">Toque nos produtos para montar o pedido.</p>');
   document.body.classList.toggle('noite', aba === 'brasa');
   document.title = estado.loja.nome || NOME;
-  const icone = $('link[rel=icon]'), img = estado.loja.logo || 'data:,'; if (icone.getAttribute('href') !== img) icone.href = img;
+  const icone = $('link[rel=icon]'), img = estado.loja.logo || 'icone-192.png'; if (icone.getAttribute('href') !== img) icone.href = img;
 
   const dlg = $('#folha'), corpo = folha && folhas[folha.tipo](folha);
   if (corpo) {

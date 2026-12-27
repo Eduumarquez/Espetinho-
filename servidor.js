@@ -4,7 +4,7 @@ const L = require('./logica.js');
 const PASTA = process.env.DADOS || path.join(__dirname, 'dados');
 const PORTA = Number(process.env.PORTA || 4321);
 const ARQ = path.join(PASTA, 'registros.jsonl'), CFG = path.join(PASTA, 'config.json');
-const PAGINAS = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/logica.js': ['logica.js', 'text/javascript'], '/estilo.css': ['estilo.css', 'text/css'], '/qr.js': ['qr.js', 'text/javascript'], '/nuvem.js': ['nuvem.js', 'text/javascript'], '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'], '/icone-192.png': ['icone-192.png', 'image/png'], '/icone-512.png': ['icone-512.png', 'image/png'] };
+const PAGINAS = { '/': ['index.html', 'text/html'], '/app.js': ['app.js', 'text/javascript'], '/logica.js': ['logica.js', 'text/javascript'], '/estilo.css': ['estilo.css', 'text/css'], '/qr.js': ['qr.js', 'text/javascript'], '/nuvem.js': ['nuvem.js', 'text/javascript'], '/manifest.webmanifest': ['manifest.webmanifest', 'application/manifest+json'], '/icone-192.png': ['icone-192.png', 'image/png'], '/icone-512.png': ['icone-512.png', 'image/png'], '/logo.webp': ['logo.webp', 'image/webp'] };
 fs.readdirSync(path.join(__dirname, 'fontes')).filter((f) => f.endsWith('.woff2')).forEach((f) => { PAGINAS['/fontes/' + f] = ['fontes/' + f, 'font/woff2']; });
 
 fs.mkdirSync(PASTA, { recursive: true });
