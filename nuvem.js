@@ -5,12 +5,15 @@ const Demo = (() => {
   const K = 'espetinho-demo';
   const ligar = () => { localStorage.setItem(K, '1'); location.replace('/'); };
   const desligar = () => { localStorage.removeItem(K); location.replace('/'); };
+  const limpar = () => { localStorage.removeItem('espetinho-v1'); localStorage.removeItem('espetinho-funcao'); };
+  const recomecar = () => { limpar(); location.replace('/'); };
   let ligada = false;
   try {
+    if (location.search === '?mostrar') { limpar(); localStorage.setItem(K, '1'); history.replaceState(null, '', '/'); } // sempre começa do zero, para apresentar
     if (location.search === '?demo') { localStorage.setItem(K, '1'); history.replaceState(null, '', '/'); }
     ligada = localStorage.getItem(K) === '1';
   } catch { /* sem armazenamento: pede login */ }
-  return { ligada, ligar, desligar };
+  return { ligada, ligar, desligar, recomecar };
 })();
 
 const Nuvem = (() => {

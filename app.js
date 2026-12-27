@@ -61,6 +61,20 @@ function comHistorico(e) {
   return e;
 }
 
+// Só na demonstração: uma noite no meio do movimento, para quem abre já ver o sistema em uso.
+function noiteEmAndamento(e) {
+  const agora = Date.now(), M = 60000; let n = 0;
+  const op = (tipo, a, min) => L.executar(e, { id: 'demo' + ++n, tipo, a, em: agora - min * M }, true);
+  const mesa = (nome, itens, min) => { const id = 9000 + ++n; op('abrir', { nome, novoId: id }, min); itens.forEach(([p, q]) => { for (let k = 0; k < q; k++) op('adicionar', { comanda: id, produto: e.produtos[p].id }, min); }); return id; };
+  op('loja', { nome: 'Sua Espetaria', mesas: 12 }, 90); op('taxas', { Pix: 0, 'Débito': 150, 'Crédito': 350 }, 90);
+  const paga = mesa('Mesa 1', [[0, 3], [1, 2], [3, 2]], 70); op('pronto', { comanda: paga }, 60); op('pagar', { comanda: paga, forma: 'Crédito', recebido: 0, total: 5000 }, 30);
+  const quatro = mesa('Mesa 4', [[0, 3], [1, 1], [3, 2]], 40); op('pronto', { comanda: quatro }, 28);
+  const sete = mesa('Mesa 7', [[0, 2], [2, 2], [5, 1]], 17); op('recado', { comanda: sete, texto: 'Bem passado' }, 17);
+  mesa('Mesa 2', [[1, 3], [4, 1]], 4);
+  e.fiados.push({ nome: 'João', fone: '', lancamentos: [{ em: agora - 9 * 86400000, valor: 4200, oque: 'Mesa 6' }] });
+  return e;
+}
+
 function carregar() {
   if (EM_REDE) {
     const [h, f] = location.hash.slice(1).trim().toUpperCase().split('-');
@@ -72,7 +86,7 @@ function carregar() {
   }
   try {
     const salvo = localStorage.getItem(EM_REDE ? chaveRede() : CHAVE);
-    if (!salvo) base = Demo.ligada ? comHistorico(L.exemplo()) : L.exemplo();
+    if (!salvo) base = Demo.ligada ? noiteEmAndamento(comHistorico(L.exemplo())) : L.exemplo();
     else if (EM_REDE) { const s = JSON.parse(salvo); base = L.validar(s.base); desde = s.desde; pend = s.pend; loja = s.regras === L.REGRAS ? s.loja : null; } // regras novas: refaz tudo a partir do servidor
     else base = L.validar(JSON.parse(salvo));
     refazer();
